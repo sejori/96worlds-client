@@ -1,6 +1,6 @@
 # 96worlds-client
 
-Open-source Godot client and starter cartridge for **96worlds**. It ships the universal launcher/runtime plus the first starter cartridge, the Action-RPG *Boiling Iron Rig*.
+Open-source Godot client and starter cartridge for **96worlds.gg**. It ships the universal launcher/runtime plus the first starter cartridge, the Action-RPG *Boiling Iron Rig*.
 
 **License:** MIT · **Engine:** Godot 4.7.2 (Forward+, Jolt Physics)
 
@@ -31,7 +31,7 @@ Binds a local TCP port only when started with `--puppet-server` / `--puppet-port
 
 ### Backend connection
 
-`AuthManager` talks to the 96worlds server (default: the Cloud Run deployment; override with `--server-url=<url>`). Credentials come from `--auth-token=<jwt>` or `--api-key=<key>` and are cached in `user://auth_session.json`.
+`AuthManager` talks to the 96worlds.gg server (default: the Cloud Run deployment; override with `--server-url=<url>`). Credentials come from `--auth-token=<jwt>` or `--api-key=<key>` and are cached in `user://auth_session.json`.
 
 ## CI
 
