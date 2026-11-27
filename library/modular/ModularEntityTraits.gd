@@ -198,21 +198,41 @@ func _setup_combat_unit(cfg: Dictionary) -> void:
 	parent.set_meta("role", _combat_role)
 	parent.set_meta("faction", _combat_faction)
 
-	# Visually distinguish hostile units (e.g. Crimson Raiders, Cyber Troopers) from Blue Army
-	if _combat_faction == "hostile" and _combat_role != "boss":
-		var crimson_mat := StandardMaterial3D.new()
-		crimson_mat.albedo_color = Color(0.95, 0.18, 0.15)
-		crimson_mat.emission_enabled = true
-		crimson_mat.emission = Color(1.0, 0.2, 0.1)
-		crimson_mat.emission_energy_multiplier = 2.0
+	# Visually distinguish hostile and ally units (e.g. Crimson Raiders vs Blue Vanguard)
+	if _combat_role != "boss":
+		if _combat_faction == "hostile":
+			var crimson_ring := StandardMaterial3D.new()
+			crimson_ring.albedo_color = Color(0.95, 0.18, 0.15)
+			crimson_ring.emission_enabled = true
+			crimson_ring.emission = Color(1.0, 0.2, 0.1)
+			crimson_ring.emission_energy_multiplier = 2.2
 
-		var team_ring := parent.find_child("TeamRing", true, false) as MeshInstance3D
-		if team_ring != null:
-			team_ring.set_surface_override_material(0, crimson_mat)
+			var crimson_armor := StandardMaterial3D.new()
+			crimson_armor.albedo_color = Color(0.78, 0.18, 0.16)
+			crimson_armor.metallic = 0.45
+			crimson_armor.roughness = 0.45
 
-		var body_mesh := parent.find_child("BodyMesh", true, false) as MeshInstance3D
-		if body_mesh != null and team_ring == null:
-			body_mesh.set_surface_override_material(0, crimson_mat)
+			var team_ring := parent.find_child("TeamRing", true, false) as MeshInstance3D
+			if team_ring != null:
+				team_ring.set_surface_override_material(0, crimson_ring)
+			var body_mesh := parent.find_child("BodyMesh", true, false) as MeshInstance3D
+			if body_mesh != null:
+				body_mesh.set_surface_override_material(0, crimson_armor)
+			var head_mesh := parent.find_child("HeadMesh", true, false) as MeshInstance3D
+			if head_mesh != null:
+				head_mesh.set_surface_override_material(0, crimson_armor)
+		elif _combat_faction == "blue_army" or _combat_role == "ally":
+			var blue_armor := StandardMaterial3D.new()
+			blue_armor.albedo_color = Color(0.18, 0.52, 0.92)
+			blue_armor.metallic = 0.55
+			blue_armor.roughness = 0.35
+
+			var body_mesh := parent.find_child("BodyMesh", true, false) as MeshInstance3D
+			if body_mesh != null:
+				body_mesh.set_surface_override_material(0, blue_armor)
+			var head_mesh := parent.find_child("HeadMesh", true, false) as MeshInstance3D
+			if head_mesh != null:
+				head_mesh.set_surface_override_material(0, blue_armor)
 
 func apply_damage(amount: float) -> void:
 	if not _has_combat_unit or _is_defeated:
@@ -263,10 +283,18 @@ func _flash_mesh_damage() -> void:
 			m.set_surface_override_material(0, mat)
 		if mat is StandardMaterial3D:
 			var std_mat := mat as StandardMaterial3D
-			var orig_albedo := std_mat.albedo_color
-			var orig_emission := std_mat.emission
-			var orig_energy := std_mat.emission_energy_multiplier
-			var orig_enabled := std_mat.emission_enabled
+			if not std_mat.has_meta("orig_albedo"):
+				std_mat.set_meta("orig_albedo", std_mat.albedo_color)
+				std_mat.set_meta("orig_emission", std_mat.emission)
+				std_mat.set_meta("orig_energy", std_mat.emission_energy_multiplier)
+				std_mat.set_meta("orig_enabled", std_mat.emission_enabled)
+			if std_mat.has_meta("is_flashing") and bool(std_mat.get_meta("is_flashing")):
+				continue
+			std_mat.set_meta("is_flashing", true)
+			var orig_albedo: Color = std_mat.get_meta("orig_albedo")
+			var orig_emission: Color = std_mat.get_meta("orig_emission")
+			var orig_energy: float = float(std_mat.get_meta("orig_energy"))
+			var orig_enabled: bool = bool(std_mat.get_meta("orig_enabled"))
 			std_mat.albedo_color = Color(1.0, 0.2, 0.2)
 			std_mat.emission_enabled = true
 			std_mat.emission = Color(1.0, 0.1, 0.1)
@@ -279,6 +307,7 @@ func _flash_mesh_damage() -> void:
 					std_mat.emission = orig_emission
 					std_mat.emission_energy_multiplier = orig_energy
 					std_mat.emission_enabled = orig_enabled
+					std_mat.set_meta("is_flashing", false)
 			)
 
 # -----------------------------------------------------------------------------
@@ -450,6 +479,12 @@ func _process_ambient_motion(delta: float) -> void:
 
 func _process_combat_unit(delta: float) -> void:
 	if _combat_role == "player" or _is_defeated:
+		return
+
+	var sc := get_tree().current_scene
+	var is_turn_based_hex := sc != null and (sc.has_meta("hex_substrate") or sc.find_children("", "TurnManager", true, false).size() > 0)
+	if is_turn_based_hex and parent.is_in_group("tactical_unit"):
+		# In 4X Strategy turn-based hex grids, tactical units move and strike on discrete TurnManager steps
 		return
 
 	var is_boss_controlled := (parent is ModularBossController) or parent.has_node("ModularBossController")
@@ -752,6 +787,8 @@ static func ensure_scene_traits(zone_root: Node) -> void:
 
 static func _scan_and_attach_traits_recursive(node: Node) -> void:
 	if node is Node3D and node.name != "ModularEntityTraits":
+		if node is MeshInstance3D or node is CollisionShape3D or node.is_in_group("hex_tile") or node.is_in_group("voxel_block"):
+			return
 		var has_traits_child: bool = node.has_node("ModularEntityTraits")
 		if has_traits_child:
 			return

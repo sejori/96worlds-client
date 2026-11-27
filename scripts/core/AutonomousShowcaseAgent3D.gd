@@ -57,13 +57,23 @@ func _disable_competing_camera_hosts() -> void:
 # -----------------------------------------------------------------------------
 func _resolve_protagonist() -> void:
 	# 1. Look for existing PlayerCharacter or group "player"
-	var player_group := get_tree().get_nodes_in_group("player")
-	for node in player_group:
-		if node is CharacterBody3D and is_instance_valid(node):
-			protagonist = node as CharacterBody3D
-			break
-
 	var sc := get_tree().current_scene
+	if sc != null:
+		var pk := sc.find_child("PlayerKnight", true, false)
+		if pk is CharacterBody3D and is_instance_valid(pk):
+			protagonist = pk as CharacterBody3D
+			var old_pc := sc.find_child("PlayerCharacter", true, false)
+			if old_pc is Node3D and old_pc != protagonist:
+				(old_pc as Node3D).visible = false
+				old_pc.set_physics_process(false)
+
+	var player_group := get_tree().get_nodes_in_group("player")
+	if protagonist == null:
+		for node in player_group:
+			if node is CharacterBody3D and is_instance_valid(node):
+				protagonist = node as CharacterBody3D
+				break
+
 	if protagonist == null and sc != null:
 		var pc := sc.find_child("PlayerCharacter", true, false)
 		if pc is CharacterBody3D:

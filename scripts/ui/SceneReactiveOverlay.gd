@@ -501,11 +501,11 @@ func _determine_realm_title() -> String:
 	if sc.has_meta("voxel_substrate") or sc.find_children("", "VoxelWorldGenerator", true, false).size() > 0 or not get_tree().get_nodes_in_group("voxel").is_empty():
 		return "VOXEL SURVIVAL FRONTIER"
 
-	if not get_tree().get_nodes_in_group("collectible").is_empty() or not get_tree().get_nodes_in_group("impulse_pad").is_empty() or sc.has_meta("score_multiplier"):
-		return "ARCADE COLLECTOR — MULTIPLIER TRIAL"
-
 	if not get_tree().get_nodes_in_group("harvestable").is_empty() or sc.has_meta("scattered_grove"):
 		return "RESOURCE SANCTUARY — TICK HARVESTING"
+
+	if not get_tree().get_nodes_in_group("collectible").is_empty() or not get_tree().get_nodes_in_group("impulse_pad").is_empty() or sc.has_meta("score_multiplier"):
+		return "ARCADE COLLECTOR — MULTIPLIER TRIAL"
 
 	if not get_tree().get_nodes_in_group("hostile_unit").is_empty():
 		return "COMBAT ENCOUNTER — SURVIVAL ARENA"
@@ -813,8 +813,60 @@ func _load_and_cache_dialogue(path: String) -> Dictionary:
 	_dialogue_cache[path] = parsed
 	return parsed
 
+func _get_builtin_dialogue_nodes() -> Dictionary:
+	return {
+		"start_encounter": {
+			"title": "start_encounter",
+			"speaker": "Scout",
+			"text": "Be ready, danger awaits in this realm!",
+			"choices": ["Engage Boss (3000 HP)"]
+		},
+		"altar_seal": {
+			"title": "altar_seal",
+			"speaker": "Ancient Seal",
+			"text": "The ancient runes pulse with elemental resonance. Channel your energy to unlock the realm.",
+			"choices": ["Channel Ancient Seal"]
+		},
+		"terminal_access": {
+			"title": "terminal_access",
+			"speaker": "Mainframe AI",
+			"text": "Tactical telemetry online. Security forcefields and jump pads calibrated for combat trial.",
+			"choices": ["Override Security Locks"]
+		},
+		"bank_vault": {
+			"title": "bank_vault",
+			"speaker": "Vault Keeper",
+			"text": "Deposit your harvested oak logs and iron ore into the royal treasury vault.",
+			"choices": ["Deposit Gathered Resources"]
+		},
+		"tactical_command": {
+			"title": "tactical_command",
+			"speaker": "Field Marshal",
+			"text": "Command your knights across the axial hexes. Seize the mountain ridges before the enemy advances!",
+			"choices": ["Issue Tactical Orders (3 AP)"]
+		},
+		"voxel_frontier": {
+			"title": "voxel_frontier",
+			"speaker": "Frontier Pioneer",
+			"text": "Harvest timber and iron veins across the terraced hills, and place blocks to fortify the outpost.",
+			"choices": ["Equip Voxel Builder Hotbar"]
+		},
+		"harvest_sanctuary": {
+			"title": "harvest_sanctuary",
+			"speaker": "Master Forester",
+			"text": "Synchronize your gathering ticks with the grove's ancient oak trees and rich iron ore veins.",
+			"choices": ["Begin Resource Harvesting"]
+		},
+		"collector_trial": {
+			"title": "collector_trial",
+			"speaker": "Circuit Announcer",
+			"text": "Hit the neon speed pads and thread the x2 multiplier gates to maximize your gem combo!",
+			"choices": ["Launch Speed Trial"]
+		}
+	}
+
 func parse_dialogue_file(path: String) -> Dictionary:
-	var nodes: Dictionary = {}
+	var nodes: Dictionary = _get_builtin_dialogue_nodes()
 	var safe_dialogue_path := "res://" + path.trim_prefix("res://")
 	if not FileAccess.file_exists(safe_dialogue_path):
 		return nodes

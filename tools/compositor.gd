@@ -409,7 +409,7 @@ func _apply_voxel_terraced_substrate(scene_root: Node3D, substrate_group: Node3D
 	stone_mat.albedo_color = Color(0.40, 0.42, 0.45)
 	stone_mat.roughness = 0.8
 
-	# Multi-elevation terraced hills around a walkable center
+	# Multi-elevation terraced hills with a solid walkable center floor
 	var step_size := 2.0
 	for x_step in range(-7, 8):
 		for z_step in range(-7, 8):
@@ -417,20 +417,20 @@ func _apply_voxel_terraced_substrate(scene_root: Node3D, substrate_group: Node3D
 			var wz: float = float(z_step) * step_size
 			var dist: float = sqrt(wx * wx + wz * wz)
 
-			if dist <= 4.0:
-				continue
-
 			var target_y: float = 0.0
 			var block_mat: StandardMaterial3D = grass_mat
 
-			if dist > 4.0 and dist <= 7.0:
-				target_y = 1.0
+			if dist <= 4.0:
+				target_y = 0.0
+				block_mat = grass_mat
+			elif dist > 4.0 and dist <= 7.0:
+				target_y = 0.0
 				block_mat = grass_mat
 			elif dist > 7.0 and dist <= 10.5:
-				target_y = 2.0
+				target_y = 0.8
 				block_mat = dirt_mat
 			elif dist > 10.5:
-				target_y = 3.0
+				target_y = 1.6
 				block_mat = stone_mat
 
 			var block: Node3D = null
