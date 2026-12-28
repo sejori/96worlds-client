@@ -29,6 +29,11 @@ var _recent_runner_ids: Dictionary = {} # instance_id -> ticks_msec
 # Tactical unit state
 var _tactical_clash_cooldown: float = 0.0
 
+# Live input visualization & synthetic input state
+var _pulse_timers: Dictionary = {} # key_name -> remaining_sec
+var _active_action_caption: String = "WASD · Explore"
+var _voxel_hotbar_slot: int = 1
+
 func _ready() -> void:
 	# Priority 100 ensures camera director runs after CameraHost3D and other controllers
 	process_priority = 100
@@ -201,6 +206,8 @@ func _physics_process(delta: float) -> void:
 	# Substrate-specific systems (run concurrently if active)
 	if _is_strategy_scene():
 		_step_tactical_hex_system(delta)
+		_pulse_key("LMB", 0.35, "LMB · Command Unit")
+		_emit_showcase_input_state(delta, "Tactical Command")
 		return
 
 	_step_voxel_builder_system(delta)
@@ -213,15 +220,117 @@ func _physics_process(delta: float) -> void:
 	if hostile != null:
 		# Behavior 3: Combat & Boss Skirmisher
 		_physics_combat_skirmisher(delta, hostile)
+		if _attack_timer < 0.25:
+			_pulse_key("LMB", 0.30, "LMB · Attack")
+		_emit_showcase_input_state(delta, "Combat")
 	elif harvestable != null and not _is_strategy_scene():
 		# Behavior 2: Resource Harvester
 		_physics_resource_harvester(delta, harvestable)
+		if protagonist.velocity.length() < 0.5:
+			_pulse_key("E", 0.35, "E · Harvest")
+		_emit_showcase_input_state(delta, "Harvest")
 	elif collectible != null:
 		# Behavior 1: Collectible & Impulse Pad Runner
 		_physics_runner(delta, collectible)
+		if protagonist.velocity.y > 1.5 or not protagonist.is_on_floor():
+			_pulse_key("SPACE", 0.30, "SPACE · Boost Jump")
+		_emit_showcase_input_state(delta, "Traversal")
 	else:
 		# Default traversal / gentle wander
 		_physics_idle_patrol(delta)
+		_emit_showcase_input_state(delta, "Explore")
+
+func _pulse_key(key_name: String, duration: float, caption: String = "") -> void:
+	_pulse_timers[key_name] = maxf(float(_pulse_timers.get(key_name, 0.0)), duration)
+	if not caption.is_empty():
+		_active_action_caption = caption
+
+func _emit_showcase_input_state(delta: float, mode_label: String) -> void:
+	var active_keys: Dictionary = {}
+
+	# Decay timed action pulses
+	for k in _pulse_timers.keys().duplicate():
+		var rem: float = float(_pulse_timers[k]) - delta
+		if rem > 0.0:
+			_pulse_timers[k] = rem
+			active_keys[k] = true
+		else:
+			_pulse_timers.erase(k)
+
+	# Map protagonist horizontal velocity into camera-relative W/A/S/D
+	var move_labels: Array[String] = []
+	if protagonist != null and is_instance_valid(protagonist):
+		var vel_xz := Vector3(protagonist.velocity.x, 0.0, protagonist.velocity.z)
+		if vel_xz.length() > 0.45:
+			var cam := get_viewport().get_camera_3d()
+			var fwd := Vector3.FORWARD
+			var right := Vector3.RIGHT
+			if cam != null:
+				fwd = -cam.global_transform.basis.z
+				fwd.y = 0.0
+				fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+				right = cam.global_transform.basis.x
+				right.y = 0.0
+				right = right.normalized() if right.length() > 0.01 else Vector3.RIGHT
+			var dir := vel_xz.normalized()
+			var f_dot := dir.dot(fwd)
+			var r_dot := dir.dot(right)
+			if f_dot > 0.30:
+				active_keys["W"] = true
+				move_labels.append("W")
+			elif f_dot < -0.30:
+				active_keys["S"] = true
+				move_labels.append("S")
+			if r_dot > 0.30:
+				active_keys["D"] = true
+				move_labels.append("D")
+			elif r_dot < -0.30:
+				active_keys["A"] = true
+				move_labels.append("A")
+
+		if not protagonist.is_on_floor() and protagonist.velocity.y > 0.8:
+			active_keys["SPACE"] = true
+
+	# Dispatch real Godot Input actions when present in InputMap
+	var action_map := {
+		"W": "move_forward",
+		"S": "move_back",
+		"A": "move_left",
+		"D": "move_right",
+		"SPACE": "jump",
+		"E": "interact",
+		"LMB": "attack",
+	}
+	for k in action_map:
+		var act: String = action_map[k]
+		if InputMap.has_action(act):
+			if active_keys.get(k, false):
+				if not Input.is_action_pressed(act):
+					Input.action_press(act)
+			elif Input.is_action_pressed(act):
+				Input.action_release(act)
+
+	var caption := _active_action_caption
+	if active_keys.has("LMB"):
+		caption = "LMB · Attack / Action"
+	elif active_keys.has("RMB"):
+		caption = "RMB · Place Block"
+	elif active_keys.has("E"):
+		caption = "E · Interact / Harvest"
+	elif active_keys.has("SPACE"):
+		caption = "SPACE · Jump / Boost"
+	elif not move_labels.is_empty():
+		caption = "+".join(move_labels) + " · " + mode_label
+	else:
+		caption = "WASD · " + mode_label
+
+	var root := get_tree().root
+	if root != null:
+		root.set_meta("showcase_input_state", {
+			"keys": active_keys,
+			"caption": caption,
+			"mode": mode_label,
+		})
 
 # -----------------------------------------------------------------------------
 # 1. Collectible & Impulse Pad Runner

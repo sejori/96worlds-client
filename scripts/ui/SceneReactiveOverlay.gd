@@ -53,6 +53,14 @@ var _speaker_label: Label = null
 var _dialogue_text_label: Label = null
 var _choice_label: Label = null
 
+# Live Keyboard / Mouse Input Overlay
+var _controls_panel: PanelContainer = null
+var _keycap_panels: Dictionary = {} # key_name -> PanelContainer
+var _keycap_labels: Dictionary = {} # key_name -> Label
+var _controls_caption_label: Label = null
+var _keycap_idle_style: StyleBoxFlat = null
+var _keycap_active_style: StyleBoxFlat = null
+
 func _init() -> void:
 	layer = 10
 
@@ -76,6 +84,7 @@ func _build_ui() -> void:
 	_build_top_header()
 	_build_telemetry_panel()
 	_build_dialogue_balloon()
+	_build_keycap_overlay()
 
 func _build_top_header() -> void:
 	_top_header_panel = PanelContainer.new()
@@ -374,6 +383,166 @@ func _build_dialogue_balloon() -> void:
 	_choice_label.add_theme_font_size_override("font_size", 11)
 	choice_pill.add_child(_choice_label)
 
+func _build_keycap_overlay() -> void:
+	_keycap_idle_style = _create_panel_style(
+		Color(0.11, 0.14, 0.20, 0.90),
+		Color(0.32, 0.40, 0.54, 0.70),
+		6,
+		1
+	)
+	_keycap_idle_style.content_margin_left = 6
+	_keycap_idle_style.content_margin_right = 6
+	_keycap_idle_style.content_margin_top = 4
+	_keycap_idle_style.content_margin_bottom = 4
+
+	_keycap_active_style = _create_panel_style(
+		Color(0.10, 0.58, 0.95, 0.96),
+		Color(0.55, 0.92, 1.0, 1.0),
+		6,
+		2
+	)
+	_keycap_active_style.content_margin_left = 6
+	_keycap_active_style.content_margin_right = 6
+	_keycap_active_style.content_margin_top = 4
+	_keycap_active_style.content_margin_bottom = 4
+
+	_controls_panel = PanelContainer.new()
+	_controls_panel.name = "ControlsOverlayPanel"
+	_controls_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controls_panel.anchor_left = 1.0
+	_controls_panel.anchor_right = 1.0
+	_controls_panel.anchor_top = 1.0
+	_controls_panel.anchor_bottom = 1.0
+	_controls_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_controls_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls_panel.offset_left = -258.0
+	_controls_panel.offset_right = -18.0
+	_controls_panel.offset_top = -152.0
+	_controls_panel.offset_bottom = -18.0
+
+	var panel_style := _create_panel_style(
+		Color(0.05, 0.07, 0.11, 0.88),
+		Color(0.26, 0.36, 0.52, 0.72),
+		10,
+		1
+	)
+	_controls_panel.add_theme_stylebox_override("panel", panel_style)
+	_root_control.add_child(_controls_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 6)
+	_controls_panel.add_child(vbox)
+
+	var hdr := Label.new()
+	hdr.text = "CONTROLS · LIVE INPUT"
+	hdr.add_theme_color_override("font_color", Color(0.56, 0.74, 0.94))
+	hdr.add_theme_font_size_override("font_size", 10)
+	vbox.add_child(hdr)
+
+	var rows := HBoxContainer.new()
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_theme_constant_override("separation", 10)
+	vbox.add_child(rows)
+
+	var wasd_vbox := VBoxContainer.new()
+	wasd_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wasd_vbox.add_theme_constant_override("separation", 4)
+	rows.add_child(wasd_vbox)
+
+	var row1 := HBoxContainer.new()
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.alignment = BoxContainer.ALIGNMENT_CENTER
+	row1.add_theme_constant_override("separation", 4)
+	wasd_vbox.add_child(row1)
+	row1.add_child(_make_keycap("W", "W", 32))
+
+	var row2 := HBoxContainer.new()
+	row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row2.add_theme_constant_override("separation", 4)
+	wasd_vbox.add_child(row2)
+	row2.add_child(_make_keycap("A", "A", 32))
+	row2.add_child(_make_keycap("S", "S", 32))
+	row2.add_child(_make_keycap("D", "D", 32))
+
+	var act_vbox := VBoxContainer.new()
+	act_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	act_vbox.add_theme_constant_override("separation", 4)
+	rows.add_child(act_vbox)
+
+	var act_row1 := HBoxContainer.new()
+	act_row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	act_row1.add_theme_constant_override("separation", 4)
+	act_vbox.add_child(act_row1)
+	act_row1.add_child(_make_keycap("E", "E", 34))
+	act_row1.add_child(_make_keycap("LMB", "LMB", 48))
+
+	var act_row2 := HBoxContainer.new()
+	act_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	act_row2.add_theme_constant_override("separation", 4)
+	act_vbox.add_child(act_row2)
+	act_row2.add_child(_make_keycap("SPACE", "SPACE", 86))
+
+	_controls_caption_label = Label.new()
+	_controls_caption_label.text = "WASD · Move  |  E · Interact  |  LMB · Action"
+	_controls_caption_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+	_controls_caption_label.add_theme_font_size_override("font_size", 10)
+	vbox.add_child(_controls_caption_label)
+
+func _make_keycap(key_id: String, label_text: String, min_w: int) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pc.custom_minimum_size = Vector2(min_w, 28)
+	pc.add_theme_stylebox_override("panel", _keycap_idle_style)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
+	lbl.add_theme_font_size_override("font_size", 11)
+	pc.add_child(lbl)
+
+	_keycap_panels[key_id] = pc
+	_keycap_labels[key_id] = lbl
+	return pc
+
+func _update_keycap_overlay() -> void:
+	if _controls_panel == null:
+		return
+
+	var active: Dictionary = {}
+	var caption: String = ""
+
+	var root := get_tree().root
+	if root != null and root.has_meta("showcase_input_state"):
+		var state: Variant = root.get_meta("showcase_input_state")
+		if state is Dictionary:
+			var demo_keys: Variant = (state as Dictionary).get("keys", {})
+			if demo_keys is Dictionary:
+				for k in demo_keys:
+					if demo_keys[k]:
+						active[k] = true
+			caption = str((state as Dictionary).get("caption", ""))
+
+	if Input.is_key_pressed(KEY_W): active["W"] = true
+	if Input.is_key_pressed(KEY_A): active["A"] = true
+	if Input.is_key_pressed(KEY_S): active["S"] = true
+	if Input.is_key_pressed(KEY_D): active["D"] = true
+	if Input.is_key_pressed(KEY_E): active["E"] = true
+	if Input.is_key_pressed(KEY_SPACE): active["SPACE"] = true
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): active["LMB"] = true
+
+	for key_id in _keycap_panels:
+		var pc: PanelContainer = _keycap_panels[key_id] as PanelContainer
+		var lbl: Label = _keycap_labels[key_id] as Label
+		var is_pressed: bool = bool(active.get(key_id, false))
+		pc.add_theme_stylebox_override("panel", _keycap_active_style if is_pressed else _keycap_idle_style)
+		lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if is_pressed else Color(0.80, 0.86, 0.94))
+
+	if _controls_caption_label != null and not caption.is_empty():
+		_controls_caption_label.text = caption
+
 # -----------------------------------------------------------------------------
 # Style Helpers
 # -----------------------------------------------------------------------------
@@ -413,6 +582,7 @@ func _process(delta: float) -> void:
 	_update_header()
 	_update_telemetry()
 	_update_dialogue_balloon(delta)
+	_update_keycap_overlay()
 	_update_world_nameplates()
 
 # -----------------------------------------------------------------------------
@@ -1042,11 +1212,10 @@ func _set_active_dialogue_node(path: String, node_title: String, prompt_fallback
 		elif not _gdd_dialogue_preview.is_empty():
 			speaker = "Guide"
 			text = _gdd_dialogue_preview
-			choices = ["Engage Encounter"]
+			choices = ["Continue"]
 		else:
-			speaker = "Scout"
-			text = "Be ready, danger awaits in this realm!"
-			choices = ["Engage Boss (3000 HP)"]
+			_dialogue_balloon_panel.visible = false
+			return
 
 	_speaker_label.text = speaker.to_upper()
 	_current_line_text = text

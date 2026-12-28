@@ -113,23 +113,45 @@ func compose_from_manifest(spec: Dictionary) -> int:
 			continue
 		var ent_dict: Dictionary = item
 		var asset_id: String = ent_dict.get("asset_id", "")
-		var asset_path: String = ent_dict.get("path", "")
+		var asset_path: String = ent_dict.get("glb_path", ent_dict.get("path", ""))
 
 		if asset_path.is_empty() and asset_cache.has(asset_id):
 			asset_path = asset_cache[asset_id].get("path", "")
 
-		if asset_path.is_empty() or not ResourceLoader.exists(asset_path):
-			push_warning("[Compositor] Unknown or missing asset: id='%s', path='%s'" % [asset_id, asset_path])
-			continue
+		var inst: Node3D = null
+		if asset_path.ends_with(".glb") or asset_path.ends_with(".gltf"):
+			var abs_glb := ProjectSettings.globalize_path(asset_path)
+			if FileAccess.file_exists(asset_path) or FileAccess.file_exists(abs_glb):
+				var gltf_doc := GLTFDocument.new()
+				var gltf_state := GLTFState.new()
+				if gltf_doc.append_from_file(abs_glb, gltf_state) == OK:
+					var gen := gltf_doc.generate_scene(gltf_state)
+					if gen is Node3D:
+						inst = gen as Node3D
+						if ent_dict.has("color_hex"):
+							var tint := _parse_color(ent_dict["color_hex"], Color(0.85, 0.85, 0.90))
+							var mat := StandardMaterial3D.new()
+							mat.albedo_color = tint
+							mat.metallic = float(ent_dict.get("metallic", 0.35))
+							mat.roughness = float(ent_dict.get("roughness", 0.45))
+							for m in inst.find_children("", "MeshInstance3D", true, false):
+								(m as MeshInstance3D).material_override = mat
+			if inst == null:
+				push_warning("[Compositor] Failed to load GLB asset at: %s" % asset_path)
+				continue
+		else:
+			if asset_path.is_empty() or not ResourceLoader.exists(asset_path):
+				push_warning("[Compositor] Unknown or missing asset: id='%s', path='%s'" % [asset_id, asset_path])
+				continue
 
-		var packed_prefab := load(asset_path) as PackedScene
-		if packed_prefab == null:
-			push_warning("[Compositor] Failed to load PackedScene at: %s" % asset_path)
-			continue
+			var packed_prefab := load(asset_path) as PackedScene
+			if packed_prefab == null:
+				push_warning("[Compositor] Failed to load PackedScene at: %s" % asset_path)
+				continue
 
-		var inst := packed_prefab.instantiate() as Node3D
-		if inst == null:
-			continue
+			inst = packed_prefab.instantiate() as Node3D
+			if inst == null:
+				continue
 
 		# Position & Coordinate Normalization
 		var pos_arr: Array = ent_dict.get("position", [0.0, 0.0, 0.0])
