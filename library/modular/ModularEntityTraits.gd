@@ -708,7 +708,6 @@ func _fire_energy_projectile(target: Node3D) -> void:
 
 	var start_pos := parent.global_position + Vector3(0.0, 1.2, 0.0)
 	var target_pos := target.global_position + Vector3(0.0, 1.0, 0.0)
-	proj.global_position = start_pos
 
 	var container: Node = get_tree().current_scene
 	if container == null:
@@ -716,6 +715,7 @@ func _fire_energy_projectile(target: Node3D) -> void:
 	if container == null:
 		return
 	container.add_child(proj)
+	proj.global_position = start_pos
 
 	var dist := start_pos.distance_to(target_pos)
 	var flight_time := clampf(dist / 22.0, 0.1, 1.2)

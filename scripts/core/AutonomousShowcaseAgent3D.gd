@@ -608,7 +608,7 @@ func _spawn_harvest_swing_effect(target: Node3D) -> void:
 	torus.inner_radius = 0.6
 	torus.outer_radius = 0.95
 	torus.ring_segments = 6
-	torus.radial_segments = 16
+	torus.rings = 16
 	swing.mesh = torus
 
 	var mat := StandardMaterial3D.new()
