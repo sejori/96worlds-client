@@ -41,6 +41,8 @@ var _combat_projectile_color: Color = Color(1.0, 0.4, 0.1)
 var _combat_attack_timer: float = 0.0
 var _boss_shockwave_timer: float = 0.0
 var _is_defeated: bool = false
+var _spawn_invuln_remaining: float = 0.0
+var _hurt_invuln_remaining: float = 0.0
 
 # 3. harvestable state
 var _has_harvestable: bool = false
@@ -239,18 +241,22 @@ func _setup_combat_unit(cfg: Dictionary) -> void:
 func apply_damage(amount: float) -> void:
 	if not _has_combat_unit or _is_defeated:
 		return
-	if parent.has_meta("spawn_invuln_until_ms") and Time.get_ticks_msec() < int(parent.get_meta("spawn_invuln_until_ms")):
-		return
+	var applied_amount := amount
+	if _combat_role == "player":
+		if _spawn_invuln_remaining > 0.0 or _hurt_invuln_remaining > 0.0:
+			return
+		applied_amount = clampf(amount, 4.0, _combat_max_hp * 0.22)
+		_hurt_invuln_remaining = 0.45
 
-	_combat_current_hp = maxf(0.0, _combat_current_hp - amount)
+	_combat_current_hp = maxf(0.0, _combat_current_hp - applied_amount)
 	parent.set_meta("current_hp", _combat_current_hp)
 
 	# If parent has ModularBossController or take_damage, notify it as well
 	if parent.has_method("take_damage"):
-		parent.call("take_damage", amount)
+		parent.call("take_damage", applied_amount)
 
 	_flash_mesh_damage()
-	_spawn_floating_label("-%d" % int(amount), Color(1.0, 0.2, 0.1), Vector3(0.0, 2.0, 0.0))
+	_spawn_floating_label("-%d" % int(applied_amount), Color(1.0, 0.2, 0.1), Vector3(0.0, 2.0, 0.0))
 
 	if _combat_current_hp <= 0.0:
 		_handle_defeat()
@@ -292,7 +298,7 @@ func _handle_defeat() -> void:
 			parent.rotation.z = 0.0
 			parent.scale = _base_scale
 			parent.set_meta("is_respawning", false)
-			parent.set_meta("spawn_invuln_until_ms", Time.get_ticks_msec() + 2200)
+			_spawn_invuln_remaining = 2.5
 			_is_defeated = false
 			if sc != null and is_instance_valid(sc):
 				sc.set_meta("player_defeated_banner", false)
@@ -529,6 +535,9 @@ func _setup_dialogue_trigger(cfg: Dictionary) -> void:
 func _physics_process(delta: float) -> void:
 	if parent == null or not is_inside_tree():
 		return
+
+	_spawn_invuln_remaining = maxf(0.0, _spawn_invuln_remaining - delta)
+	_hurt_invuln_remaining = maxf(0.0, _hurt_invuln_remaining - delta)
 
 	if _has_ambient_motion:
 		_process_ambient_motion(delta)

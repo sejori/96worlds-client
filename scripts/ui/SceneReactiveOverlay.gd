@@ -639,8 +639,9 @@ func _load_game_loop_config() -> void:
 		var d := parsed as Dictionary
 		_loop_target_score = int(d.get("target_score", 0))
 		_loop_tagline = str(d.get("tagline", "")).strip_edges()
-		if _gdd_zone_title.is_empty() and d.has("title"):
-			_gdd_zone_title = str(d.get("title", "")).strip_edges()
+		var cfg_title := str(d.get("title", "")).strip_edges()
+		if not cfg_title.is_empty():
+			_gdd_zone_title = cfg_title
 
 func _build_menu_and_loop_overlays() -> void:
 	var title_text := _gdd_zone_title if not _gdd_zone_title.is_empty() else _determine_realm_title()
