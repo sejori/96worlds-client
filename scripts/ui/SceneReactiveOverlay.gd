@@ -1070,6 +1070,8 @@ func parse_dialogue_file(path: String) -> Dictionary:
 			current_speaker = "Scout"
 		elif line.begins_with("-"):
 			var choice_text := line.trim_prefix("-").strip_edges()
+			if choice_text.contains("=>"):
+				choice_text = choice_text.split("=>", true, 1)[0].strip_edges()
 			if not choice_text.is_empty():
 				current_choices.append(choice_text)
 		elif line.begins_with("=>"):
