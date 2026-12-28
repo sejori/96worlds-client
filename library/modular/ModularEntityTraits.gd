@@ -444,12 +444,20 @@ func trigger_harvest_tick() -> void:
 	# Rising floating +1 Label3D
 	_spawn_floating_label("+1 %s" % _harvest_resource_name, Color(0.2, 0.9, 0.4), Vector3(0.0, 2.2, 0.0))
 
-	# Increment scene metadata
+	# Increment scene metadata (sanitize identifier: Godot 4 forbids spaces in meta keys)
 	var scene := get_tree().current_scene
 	if scene != null:
 		var tot: int = int(scene.get_meta("harvested_total", 0)) + 1
 		scene.set_meta("harvested_total", tot)
-		var key := "harvested_" + _harvest_resource_name
+		var safe_name := _harvest_resource_name.strip_edges().to_lower().replace(" ", "_").replace("-", "_")
+		var sanitized := ""
+		for ch_i in range(safe_name.length()):
+			var c := safe_name[ch_i]
+			if (c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_":
+				sanitized += c
+		if sanitized.is_empty():
+			sanitized = "resource"
+		var key := "harvested_" + sanitized
 		var item_tot: int = int(scene.get_meta(key, 0)) + 1
 		scene.set_meta(key, item_tot)
 

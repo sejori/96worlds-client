@@ -232,12 +232,22 @@ func _emit_report_and_quit(sc: Node) -> void:
 				if h < 0.25 or h > 35.0 or min_y > 1.2:
 					glb_scale_anomalies.append("%s (h=%.2f, min_y=%.2f)" % [n3.name, h, min_y])
 
-	var composed_root: Node = sc.find_child("ComposedEntities", true, false)
+	var composed_root: Node = sc.find_child("Entities", true, false)
+	if composed_root == null:
+		composed_root = sc.find_child("ComposedEntities", true, false)
 	var quadrant_nodes: Array[Node] = []
 	if composed_root != null:
 		for ch in composed_root.get_children():
 			if ch is Node3D:
-				quadrant_nodes.append(ch)
+				# Descend into category containers (Architecture, Characters, Props, etc.)
+				var sub_children: Array[Node] = ch.get_children()
+				var has_node3d_sub := false
+				for sc_ch in sub_children:
+					if sc_ch is Node3D and not (sc_ch is MeshInstance3D):
+						quadrant_nodes.append(sc_ch)
+						has_node3d_sub = true
+				if not has_node3d_sub:
+					quadrant_nodes.append(ch)
 	else:
 		for n in all_nodes:
 			if n is Node3D and n.has_meta("source_glb"):
