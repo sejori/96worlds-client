@@ -773,13 +773,17 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 
 		var fog_dens: Variant = palette.get("volumetric_fog_density", palette.get("fog_density", null))
 		if fog_dens != null:
-			env.volumetric_fog_enabled = true
-			env.volumetric_fog_density = float(fog_dens)
+			var clamped_fog := clampf(float(fog_dens), 0.0, 0.008)
+			env.volumetric_fog_enabled = clamped_fog > 0.0005
+			env.volumetric_fog_density = clamped_fog
 
 		var fog_col: Variant = palette.get("volumetric_fog_color", palette.get("fog_albedo", null))
-		if fog_col != null:
-			env.volumetric_fog_enabled = true
+		if fog_col != null and env.volumetric_fog_enabled:
 			env.volumetric_fog_albedo = _parse_color(fog_col, Color(0.5, 0.2, 0.1, 1.0))
+
+		# Ensure crisp, readable lighting and ACES tonemapping so worlds never render pitch-dark
+		env.ambient_light_energy = maxf(env.ambient_light_energy, 0.55)
+		env.tonemap_mode = Environment.TONE_MAPPER_ACES
 
 	var sun: DirectionalLight3D = root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 	if sun == null:
@@ -790,7 +794,7 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 	if sun != null:
 		var sun_energy: Variant = palette.get("sun_energy", palette.get("sun_light_energy", null))
 		if sun_energy != null:
-			sun.light_energy = float(sun_energy)
+			sun.light_energy = clampf(float(sun_energy), 1.4, 2.8)
 
 		var sun_color: Variant = palette.get("sun_color", palette.get("sun_light_color", null))
 		if sun_color != null:

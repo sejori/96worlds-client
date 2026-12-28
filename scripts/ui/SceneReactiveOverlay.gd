@@ -282,11 +282,11 @@ func _build_dialogue_balloon() -> void:
 	_dialogue_balloon_panel.anchor_bottom = 1.0
 	_dialogue_balloon_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_dialogue_balloon_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_dialogue_balloon_panel.offset_left = -280.0
-	_dialogue_balloon_panel.offset_right = 280.0
-	_dialogue_balloon_panel.offset_top = -120.0
-	_dialogue_balloon_panel.offset_bottom = -24.0
-	_dialogue_balloon_panel.custom_minimum_size = Vector2(560, 96)
+	_dialogue_balloon_panel.offset_left = -330.0
+	_dialogue_balloon_panel.offset_right = 330.0
+	_dialogue_balloon_panel.offset_top = -132.0
+	_dialogue_balloon_panel.offset_bottom = -20.0
+	_dialogue_balloon_panel.custom_minimum_size = Vector2(660, 112)
 	_dialogue_balloon_panel.visible = false
 	_dialogue_balloon_panel.modulate.a = 0.0
 
