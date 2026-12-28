@@ -90,8 +90,10 @@ func _mount_zone(zone_instance: Node) -> void:
 	_ensure_active_camera(zone_instance)
 	ModularEntityTraitsScript.ensure_scene_traits(zone_instance)
 	_ensure_reactive_overlay(zone_instance)
-	if is_showcase_demo_mode():
+	if is_showcase_demo_mode() or is_playtest_probe_mode():
 		_ensure_showcase_agent(zone_instance)
+	if is_playtest_probe_mode():
+		_ensure_playtest_probe(zone_instance)
 
 static func is_showcase_demo_mode() -> bool:
 	var all_args: PackedStringArray = OS.get_cmdline_args()
@@ -100,6 +102,22 @@ static func is_showcase_demo_mode() -> bool:
 		if arg == "--showcase-demo" or arg == "--write-movie" or arg.begins_with("--write-movie="):
 			return true
 	return false
+
+static func is_playtest_probe_mode() -> bool:
+	var all_args: PackedStringArray = OS.get_cmdline_args()
+	all_args.append_array(OS.get_cmdline_user_args())
+	for arg in all_args:
+		if arg == "--playtest-probe":
+			return true
+	return false
+
+static func _ensure_playtest_probe(zone_instance: Node) -> void:
+	if zone_instance.get_node_or_null("PlaytestProbe3D") == null:
+		var probe_script: Variant = load("res://scripts/core/PlaytestProbe3D.gd")
+		if probe_script != null:
+			var probe: Node = probe_script.new()
+			probe.name = "PlaytestProbe3D"
+			zone_instance.add_child(probe)
 
 static func _ensure_showcase_agent(zone_instance: Node) -> void:
 	if zone_instance.get_node_or_null("AutonomousShowcaseAgent3D") == null:
