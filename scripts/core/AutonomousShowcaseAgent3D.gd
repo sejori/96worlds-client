@@ -31,6 +31,7 @@ var _tactical_clash_cooldown: float = 0.0
 
 # Live input visualization & synthetic input state
 var _pulse_timers: Dictionary = {} # key_name -> remaining_sec
+var _key_hold_timers: Dictionary = {} # WASD hysteresis hold timers to prevent 60Hz keycap flicker
 var _active_action_caption: String = "WASD · Explore"
 var _voxel_hotbar_slot: int = 1
 var _hero_anim_phase: float = 0.0
@@ -38,6 +39,9 @@ var _hero_left_leg: Node3D = null
 var _hero_right_leg: Node3D = null
 var _hero_left_arm: Node3D = null
 var _hero_right_arm: Node3D = null
+var _locked_hostile: Node3D = null
+var _hostile_lock_timer: float = 0.0
+var _smooth_vel_xz: Vector3 = Vector3.ZERO
 
 func _ready() -> void:
 	# Priority 100 ensures camera director runs after CameraHost3D and other controllers
@@ -297,6 +301,22 @@ func _physics_process(delta: float) -> void:
 		if protagonist == null:
 			return
 
+	# Pause movement & clear inputs cleanly during death/respawn countdown
+	if bool(protagonist.get_meta("is_respawning", false)):
+		_smooth_vel_xz = Vector3.ZERO
+		protagonist.velocity.x = 0.0
+		protagonist.velocity.z = 0.0
+		_pulse_timers.clear()
+		_key_hold_timers.clear()
+		var root := get_tree().root
+		if root != null:
+			root.set_meta("showcase_input_state", {
+				"keys": {},
+				"caption": "Defeated · Respawning...",
+				"mode": "Respawn",
+			})
+		return
+
 	# Substrate-specific systems (run concurrently if active)
 	if _is_strategy_scene():
 		_step_tactical_hex_system(delta)
@@ -351,11 +371,12 @@ func _emit_showcase_input_state(delta: float, mode_label: String) -> void:
 		else:
 			_pulse_timers.erase(k)
 
-	# Map protagonist horizontal velocity into camera-relative W/A/S/D
+	# Map protagonist horizontal velocity into camera-relative W/A/S/D with 0.24s hold hysteresis
 	var move_labels: Array[String] = []
+	var raw_move_keys: Dictionary = {}
 	if protagonist != null and is_instance_valid(protagonist):
 		var vel_xz := Vector3(protagonist.velocity.x, 0.0, protagonist.velocity.z)
-		if vel_xz.length() > 0.45:
+		if vel_xz.length() > 0.65:
 			var cam := get_viewport().get_camera_3d()
 			var fwd := Vector3.FORWARD
 			var right := Vector3.RIGHT
@@ -369,21 +390,37 @@ func _emit_showcase_input_state(delta: float, mode_label: String) -> void:
 			var dir := vel_xz.normalized()
 			var f_dot := dir.dot(fwd)
 			var r_dot := dir.dot(right)
-			if f_dot > 0.30:
-				active_keys["W"] = true
-				move_labels.append("W")
-			elif f_dot < -0.30:
-				active_keys["S"] = true
-				move_labels.append("S")
-			if r_dot > 0.30:
-				active_keys["D"] = true
-				move_labels.append("D")
-			elif r_dot < -0.30:
-				active_keys["A"] = true
-				move_labels.append("A")
+			if f_dot > 0.38:
+				raw_move_keys["W"] = true
+			elif f_dot < -0.38:
+				raw_move_keys["S"] = true
+			if r_dot > 0.38:
+				raw_move_keys["D"] = true
+			elif r_dot < -0.38:
+				raw_move_keys["A"] = true
 
-		if not protagonist.is_on_floor() and protagonist.velocity.y > 0.8:
+		if not protagonist.is_on_floor() and protagonist.velocity.y > 1.2:
+			_pulse_timers["SPACE"] = maxf(float(_pulse_timers.get("SPACE", 0.0)), 0.28)
 			active_keys["SPACE"] = true
+
+	for mk in ["W", "A", "S", "D"]:
+		if raw_move_keys.get(mk, false):
+			_key_hold_timers[mk] = 0.24
+			active_keys[mk] = true
+			move_labels.append(mk)
+		else:
+			var hold_rem: float = float(_key_hold_timers.get(mk, 0.0)) - delta
+			if hold_rem > 0.0:
+				# Prevent simultaneous opposite keys while holding
+				var opp := "S" if mk == "W" else ("W" if mk == "S" else ("D" if mk == "A" else "A"))
+				if not raw_move_keys.get(opp, false):
+					_key_hold_timers[mk] = hold_rem
+					active_keys[mk] = true
+					move_labels.append(mk)
+				else:
+					_key_hold_timers.erase(mk)
+			else:
+				_key_hold_timers.erase(mk)
 
 	# Dispatch real Godot Input actions when present in InputMap
 	var action_map := {
@@ -615,86 +652,55 @@ func _manual_harvest_fallback(target: Node3D) -> void:
 # -----------------------------------------------------------------------------
 func _physics_combat_skirmisher(delta: float, hostile: Node3D) -> void:
 	var h_pos := hostile.global_position
-	var face_pos := Vector3(h_pos.x, protagonist.global_position.y, h_pos.z)
-	if protagonist.global_position.distance_squared_to(face_pos) > 0.01:
-		protagonist.look_at(face_pos, Vector3.UP)
+	var to_hostile := h_pos - protagonist.global_position
+	to_hostile.y = 0.0
+	if to_hostile.length_squared() > 0.01:
+		var target_yaw := atan2(-to_hostile.x, -to_hostile.z)
+		protagonist.rotation.y = lerp_angle(protagonist.rotation.y, target_yaw, clampf(delta * 7.5, 0.0, 1.0))
 
-	var cur_dist := protagonist.global_position.distance_to(h_pos)
-	var move_vec := Vector3.ZERO
+	var cur_dist := to_hostile.length()
+	var fwd := to_hostile.normalized() if cur_dist > 0.05 else Vector3.FORWARD
+	var strafe := Vector3(-fwd.z, 0.0, fwd.x)
 
-	# Check for unvisited jump_pad, boost_pad, or collectible pickup within 8.5m
-	var now := Time.get_ticks_msec()
-	var nearby_pad: Node3D = null
-	var pad_dist: float = 999.0
+	# Continuous smooth radial spring around ideal 7.8m skirmish ring + steady orbit strafe (zero boundary flip-flop!)
+	var radial_weight := clampf((cur_dist - 7.8) / 2.8, -0.75, 0.85)
+	var move_vec := fwd * radial_weight + strafe * 0.85
 
-	var interactive_candidates: Array[Node] = []
-	interactive_candidates.append_array(get_tree().get_nodes_in_group("jump_pad"))
-	interactive_candidates.append_array(get_tree().get_nodes_in_group("boost_pad"))
-	interactive_candidates.append_array(get_tree().get_nodes_in_group("impulse_pad"))
-	interactive_candidates.append_array(get_tree().get_nodes_in_group("collectible"))
-
-	for c in interactive_candidates:
-		if c is Node3D and is_instance_valid(c):
-			var n := c as Node3D
-			if not n.visible:
-				continue
-			var inst_id := n.get_instance_id()
-			var last_visited: int = int(_recent_runner_ids.get(inst_id, 0))
-			if now - last_visited < 3500:
-				continue
-			var d := protagonist.global_position.distance_to(n.global_position)
-			if d <= 8.5 and d < pad_dist:
-				pad_dist = d
-				nearby_pad = n
-
-	if nearby_pad != null:
-		var to_pad := (nearby_pad.global_position - protagonist.global_position).normalized()
-		to_pad.y = 0.0
-		move_vec = to_pad
-		if pad_dist < 1.4:
-			_recent_runner_ids[nearby_pad.get_instance_id()] = now
-	else:
-		# Skirmish ring between 6.0m and 9.0m
-		if cur_dist > 9.0:
-			move_vec += (h_pos - protagonist.global_position).normalized()
-		elif cur_dist < 6.0:
-			move_vec -= (h_pos - protagonist.global_position).normalized()
-		else:
-			# Lateral strafe orbit
-			var fwd := (h_pos - protagonist.global_position).normalized()
-			var strafe := Vector3(-fwd.z, 0.0, fwd.x)
-			move_vec += strafe
-
-	# Repulsion dodge away from any hazard_emitter within 3.5m
+	# Soft smooth repulsion from hazard emitters
 	var hazards := get_tree().get_nodes_in_group("hazard_emitter")
 	for haz in hazards:
 		if haz is Node3D and is_instance_valid(haz):
 			var hz_pos := (haz as Node3D).global_position
 			var hz_dist := protagonist.global_position.distance_to(hz_pos)
-			if hz_dist < 3.5:
+			if hz_dist < 4.2 and hz_dist > 0.05:
 				var repulse := (protagonist.global_position - hz_pos).normalized()
 				repulse.y = 0.0
-				move_vec += repulse * 2.5
+				var strength := clampf((4.2 - hz_dist) / 4.2, 0.0, 1.0) * 1.6
+				move_vec += repulse * strength
 
 	move_vec.y = 0.0
-	if move_vec.length_squared() > 0.01:
-		move_vec = move_vec.normalized()
-		protagonist.velocity.x = move_vec.x * 7.5
-		protagonist.velocity.z = move_vec.z * 7.5
-	else:
-		protagonist.velocity.x = 0.0
-		protagonist.velocity.z = 0.0
+	var desired_vel := move_vec.normalized() * 6.8 if move_vec.length_squared() > 0.01 else Vector3.ZERO
+	_smooth_vel_xz = _smooth_vel_xz.lerp(desired_vel, clampf(delta * 5.0, 0.0, 1.0))
+	protagonist.velocity.x = _smooth_vel_xz.x
+	protagonist.velocity.z = _smooth_vel_xz.z
 
 	protagonist.velocity.y -= 19.6 * delta
 	protagonist.move_and_slide()
 
-	# Projectile firing every 0.45s
+	# Steady deliberate projectile cadence every 0.55s
 	_attack_timer += delta
-	if _attack_timer >= 0.45:
+	if _attack_timer >= 0.55:
 		_attack_timer = 0.0
 		_fire_combat_projectile(hostile)
 
 func _find_nearest_active_hostile() -> Node3D:
+	# Keep target lock for 2.0s to prevent abrupt target/camera ping-ponging
+	_hostile_lock_timer = maxf(0.0, _hostile_lock_timer - get_physics_process_delta_time())
+	if _locked_hostile != null and is_instance_valid(_locked_hostile) and _hostile_lock_timer > 0.0:
+		var alive := not _locked_hostile.has_meta("current_hp") or float(_locked_hostile.get_meta("current_hp")) > 0.0
+		if alive and protagonist.global_position.distance_to(_locked_hostile.global_position) < 34.0:
+			return _locked_hostile
+
 	var best_hostile: Node3D = null
 	var best_dist: float = 35.0
 	var my_pos := protagonist.global_position
@@ -721,6 +727,9 @@ func _find_nearest_active_hostile() -> Node3D:
 				best_dist = d
 				best_hostile = n
 
+	if best_hostile != null:
+		_locked_hostile = best_hostile
+		_hostile_lock_timer = 2.0
 	return best_hostile
 
 func _fire_combat_projectile(target: Node3D) -> void:
@@ -941,10 +950,10 @@ func _process(delta: float) -> void:
 	if _smooth_focus == Vector3.ZERO:
 		_smooth_focus = raw_focus
 	else:
-		_smooth_focus = _smooth_focus.lerp(raw_focus, clampf(delta * 5.5, 0.0, 1.0))
+		_smooth_focus = _smooth_focus.lerp(raw_focus, clampf(delta * 3.2, 0.0, 1.0))
 
-	# Orbit around _smooth_focus at 16.0 deg/s
-	_orbit_angle += deg_to_rad(16.0 * delta)
+	# Smooth gentle orbit around _smooth_focus at 11.0 deg/s
+	_orbit_angle += deg_to_rad(11.0 * delta)
 
 	var is_hex := _is_strategy_scene()
 	var radius: float = 13.5 if is_hex else 11.5

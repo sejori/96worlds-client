@@ -27,6 +27,8 @@ var _pause_overlay: Control = null
 var _outcome_overlay: Control = null
 var _outcome_title_label: Label = null
 var _outcome_stats_label: Label = null
+var _respawn_banner_panel: PanelContainer = null
+var _respawn_banner_label: Label = null
 
 # GDD design cached values
 var _gdd_boss_name: String = ""
@@ -767,6 +769,35 @@ func _build_menu_and_loop_overlays() -> void:
 	replay_btn.pressed.connect(_restart_game)
 	o_box.add_child(replay_btn)
 
+	# 4. Clear Defeat & Respawn Countdown Banner (visible during respawn delay)
+	_respawn_banner_panel = PanelContainer.new()
+	_respawn_banner_panel.name = "RespawnBannerPanel"
+	_respawn_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_respawn_banner_panel.anchor_left = 0.5
+	_respawn_banner_panel.anchor_right = 0.5
+	_respawn_banner_panel.anchor_top = 0.36
+	_respawn_banner_panel.anchor_bottom = 0.36
+	_respawn_banner_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_respawn_banner_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_respawn_banner_panel.offset_left = -220.0
+	_respawn_banner_panel.offset_right = 220.0
+	_respawn_banner_panel.offset_top = -34.0
+	_respawn_banner_panel.offset_bottom = 34.0
+	_respawn_banner_panel.add_theme_stylebox_override(
+		"panel",
+		_create_panel_style(Color(0.22, 0.04, 0.06, 0.92), Color(1.0, 0.30, 0.25, 0.95), 12, 2)
+	)
+	_respawn_banner_panel.visible = false
+	_root_control.add_child(_respawn_banner_panel)
+
+	_respawn_banner_label = Label.new()
+	_respawn_banner_label.text = "DEFEATED  ·  RESPAWNING IN 2.0s"
+	_respawn_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_respawn_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_respawn_banner_label.add_theme_font_size_override("font_size", 18)
+	_respawn_banner_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92))
+	_respawn_banner_panel.add_child(_respawn_banner_label)
+
 func _set_game_state(new_state: int) -> void:
 	current_state = new_state
 	var state_names := ["TITLE_MENU", "PLAYING", "PAUSED", "VICTORY", "DEFEAT"]
@@ -819,6 +850,14 @@ func _update_game_loop(delta: float) -> void:
 		return
 
 	_run_time_sec += delta
+	var sc_respawn := get_tree().current_scene
+	if _respawn_banner_panel != null and sc_respawn != null:
+		var show_respawn := bool(sc_respawn.get_meta("player_defeated_banner", false))
+		_respawn_banner_panel.visible = show_respawn
+		if show_respawn and _respawn_banner_label != null:
+			var rem: float = float(sc_respawn.get_meta("player_respawn_remaining", 0.0))
+			_respawn_banner_label.text = "DEFEATED  ·  RESPAWNING IN %.1fs" % maxf(0.0, rem)
+
 	if _is_showcase_mode:
 		return
 

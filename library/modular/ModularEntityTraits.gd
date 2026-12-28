@@ -239,6 +239,8 @@ func _setup_combat_unit(cfg: Dictionary) -> void:
 func apply_damage(amount: float) -> void:
 	if not _has_combat_unit or _is_defeated:
 		return
+	if parent.has_meta("spawn_invuln_until_ms") and Time.get_ticks_msec() < int(parent.get_meta("spawn_invuln_until_ms")):
+		return
 
 	_combat_current_hp = maxf(0.0, _combat_current_hp - amount)
 	parent.set_meta("current_hp", _combat_current_hp)
@@ -255,10 +257,48 @@ func apply_damage(amount: float) -> void:
 
 func _handle_defeat() -> void:
 	if _combat_role == "player":
-		_combat_current_hp = _combat_max_hp
-		parent.set_meta("current_hp", _combat_max_hp)
-		parent.global_position = _initial_global_pos
-		_spawn_floating_label("RESPAWN", Color(0.2, 1.0, 0.4), Vector3(0.0, 2.0, 0.0))
+		_is_defeated = true
+		_spawn_death_burst()
+		_add_camera_trauma(0.55)
+		_spawn_floating_label("DEFEATED!", Color(1.0, 0.25, 0.2), Vector3(0.0, 2.2, 0.0))
+		var sc := get_tree().current_scene
+		var loop_enabled := sc != null and bool(sc.get_meta("game_loop_enabled", false))
+		if loop_enabled:
+			# Interactive play: let SceneReactiveOverlay display the full DEFEAT modal
+			parent.set_meta("is_respawning", true)
+			return
+		# Showcase / respawn mode: clear collapse animation + 2.0s respawn countdown banner (no abrupt teleport!)
+		parent.set_meta("is_respawning", true)
+		if sc != null:
+			sc.set_meta("player_defeated_banner", true)
+			sc.set_meta("player_respawn_remaining", 2.0)
+		var collapse_tw := create_tween()
+		collapse_tw.tween_property(parent, "rotation:z", PI * 0.42, 0.30).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		collapse_tw.parallel().tween_property(parent, "scale", _base_scale * Vector3(1.0, 0.55, 1.0), 0.30)
+		var count_tw := create_tween()
+		for step_i in range(20):
+			var rem := maxf(0.0, 2.0 - float(step_i) * 0.1)
+			count_tw.tween_callback(func():
+				if sc != null and is_instance_valid(sc):
+					sc.set_meta("player_respawn_remaining", rem)
+			)
+			count_tw.tween_interval(0.1)
+		count_tw.tween_callback(func():
+			if not is_instance_valid(parent):
+				return
+			_combat_current_hp = _combat_max_hp
+			parent.set_meta("current_hp", _combat_max_hp)
+			parent.global_position = _initial_global_pos
+			parent.rotation.z = 0.0
+			parent.scale = _base_scale
+			parent.set_meta("is_respawning", false)
+			parent.set_meta("spawn_invuln_until_ms", Time.get_ticks_msec() + 2200)
+			_is_defeated = false
+			if sc != null and is_instance_valid(sc):
+				sc.set_meta("player_defeated_banner", false)
+				sc.set_meta("player_respawn_remaining", 0.0)
+			_spawn_floating_label("BACK IN ACTION", Color(0.25, 0.95, 0.55), Vector3(0.0, 2.1, 0.0))
+		)
 		return
 
 	_is_defeated = true
