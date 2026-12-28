@@ -44,8 +44,9 @@ func _setup_web_bridge() -> void:
 	win.set("playableSetTouchControls", _js_set_touch_cb)
 	win.set("playableConnectRoom", _js_connect_room_cb)
 
-	# Parse query parameters (?world=<id>&ws=<url>&touch=<0|1>&player=<name>)
-	var query_raw: Variant = JavaScriptBridge.eval("window.location.search || ''", true)
+	# Parse query parameters (?world=<id>&ws=<url>&touch=<0|1>&player=<name>) without eval()
+	var loc: Variant = JavaScriptBridge.get_interface("location")
+	var query_raw: Variant = loc.get("search") if loc != null else ""
 	var query_str: String = str(query_raw) if query_raw != null else ""
 	if query_str.begins_with("?"):
 		query_str = query_str.substr(1)
