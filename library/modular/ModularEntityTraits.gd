@@ -140,9 +140,11 @@ func _cache_parent_materials() -> void:
 	var meshes := _find_all_meshes(parent)
 	for m in meshes:
 		var mat := m.get_surface_override_material(0)
-		if mat == null and m.mesh != null and m.mesh.material != null:
-			mat = m.mesh.material.duplicate()
-			m.set_surface_override_material(0, mat)
+		if mat == null and m.mesh != null and m.mesh.get_surface_count() > 0:
+			var src_mat := m.mesh.surface_get_material(0)
+			if src_mat != null:
+				mat = src_mat.duplicate()
+				m.set_surface_override_material(0, mat)
 		if mat is StandardMaterial3D:
 			var std_mat := mat as StandardMaterial3D
 			std_mat.emission_enabled = true
@@ -262,25 +264,80 @@ func _handle_defeat() -> void:
 	_is_defeated = true
 	_spawn_floating_label("DEFEATED!", Color(1.0, 0.85, 0.1), Vector3(0.0, 2.2, 0.0))
 
-	# Defeat animation: scale down and queue respawn or signal
+	# Defeat animation: radial particle burst + scale down
+	_spawn_death_burst()
+	_add_camera_trauma(0.45 if _combat_role == "boss" else 0.2)
+
+	var scene_root := get_tree().current_scene
+	var loop_enabled := scene_root != null and bool(scene_root.get_meta("game_loop_enabled", false))
+
 	var tw := create_tween()
-	tw.tween_property(parent, "scale", Vector3(0.01, 0.01, 0.01), 0.5)
-	tw.tween_interval(5.0)
-	tw.tween_callback(func():
-		_combat_current_hp = _combat_max_hp
-		parent.set_meta("current_hp", _combat_max_hp)
-		parent.global_position = _initial_global_pos
-		parent.scale = _base_scale
-		_is_defeated = false
-	)
+	tw.tween_property(parent, "scale", Vector3(0.01, 0.01, 0.01), 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+	if not (loop_enabled and _combat_role == "boss"):
+		tw.tween_interval(5.0)
+		tw.tween_callback(func():
+			_combat_current_hp = _combat_max_hp
+			parent.set_meta("current_hp", _combat_max_hp)
+			parent.global_position = _initial_global_pos
+			parent.scale = _base_scale
+			_is_defeated = false
+		)
+
+func _spawn_death_burst() -> void:
+	var container: Node = get_tree().current_scene
+	if container == null:
+		return
+	var p := GPUParticles3D.new()
+	p.name = "DeathBurstParticles"
+	p.one_shot = true
+	p.explosiveness = 0.92
+	p.amount = 28 if _combat_role == "boss" else 16
+	p.lifetime = 0.65
+	var pmat := ParticleProcessMaterial.new()
+	pmat.direction = Vector3(0.0, 1.0, 0.0)
+	pmat.spread = 180.0
+	pmat.initial_velocity_min = 3.5
+	pmat.initial_velocity_max = 8.0
+	pmat.gravity = Vector3(0.0, -9.8, 0.0)
+	pmat.scale_min = 0.14
+	pmat.scale_max = 0.34
+	p.process_material = pmat
+	var qm := BoxMesh.new()
+	qm.size = Vector3(0.22, 0.22, 0.22)
+	var mmat := StandardMaterial3D.new()
+	mmat.albedo_color = _combat_projectile_color
+	mmat.emission_enabled = true
+	mmat.emission = _combat_projectile_color
+	mmat.emission_energy_multiplier = 3.5
+	qm.material = mmat
+	p.draw_pass_1 = qm
+	p.global_position = parent.global_position + Vector3(0.0, 1.2, 0.0)
+	container.add_child(p)
+	p.emitting = true
+	var cleanup := p.create_tween()
+	cleanup.tween_interval(1.1)
+	cleanup.tween_callback(p.queue_free)
+
+func _add_camera_trauma(amount: float) -> void:
+	var scene_root := get_tree().current_scene
+	if scene_root != null:
+		var cur: float = float(scene_root.get_meta("camera_trauma", 0.0))
+		scene_root.set_meta("camera_trauma", minf(1.0, cur + amount))
 
 func _flash_mesh_damage() -> void:
+	# Brief squash-stretch impact recoil
+	if is_instance_valid(parent) and not _is_defeated:
+		var hit_tw := create_tween()
+		hit_tw.tween_property(parent, "scale", Vector3(_base_scale.x * 1.12, _base_scale.y * 0.88, _base_scale.z * 1.12), 0.06)
+		hit_tw.tween_property(parent, "scale", _base_scale, 0.10)
 	var meshes := _find_all_meshes(parent)
 	for m in meshes:
 		var mat := m.get_surface_override_material(0)
-		if mat == null and m.mesh != null and m.mesh.material != null:
-			mat = m.mesh.material.duplicate()
-			m.set_surface_override_material(0, mat)
+		if mat == null and m.mesh != null and m.mesh.get_surface_count() > 0:
+			var src_mat := m.mesh.surface_get_material(0)
+			if src_mat != null:
+				mat = src_mat.duplicate()
+				m.set_surface_override_material(0, mat)
 		if mat is StandardMaterial3D:
 			var std_mat := mat as StandardMaterial3D
 			if not std_mat.has_meta("orig_albedo"):
@@ -295,12 +352,12 @@ func _flash_mesh_damage() -> void:
 			var orig_emission: Color = std_mat.get_meta("orig_emission")
 			var orig_energy: float = float(std_mat.get_meta("orig_energy"))
 			var orig_enabled: bool = bool(std_mat.get_meta("orig_enabled"))
-			std_mat.albedo_color = Color(1.0, 0.2, 0.2)
+			std_mat.albedo_color = Color(1.0, 0.85, 0.75)
 			std_mat.emission_enabled = true
-			std_mat.emission = Color(1.0, 0.1, 0.1)
-			std_mat.emission_energy_multiplier = 4.0
+			std_mat.emission = Color(1.0, 0.45, 0.35)
+			std_mat.emission_energy_multiplier = 4.5
 			var tw := create_tween()
-			tw.tween_interval(0.12)
+			tw.tween_interval(0.11)
 			tw.tween_callback(func():
 				if is_instance_valid(std_mat):
 					std_mat.albedo_color = orig_albedo
@@ -497,9 +554,11 @@ func _process_combat_unit(delta: float) -> void:
 			parent.look_at(look_pos, Vector3.UP)
 
 		var cur_dist := parent.global_position.distance_to(target_pos)
+		var is_moving := false
 
-		# Move toward target if not controlled by ModularBossController
-		if not is_boss_controlled and cur_dist > _combat_attack_range:
+		# Move toward target if not controlled by ModularBossController and not a stationary turret
+		if not is_boss_controlled and _combat_role != "turret" and cur_dist > _combat_attack_range:
+			is_moving = true
 			var move_dir := (target_pos - parent.global_position).normalized()
 			move_dir.y = 0.0
 			move_dir = move_dir.normalized()
@@ -511,18 +570,45 @@ func _process_combat_unit(delta: float) -> void:
 			else:
 				parent.global_position += move_dir * _combat_move_speed * delta
 
-		# Fire glowing energy projectile every 1.8s
+		# Procedural character gait (walk bounce + lateral sway) or idle breathing
+		var anim_t: float = Time.get_ticks_msec() * 0.001 + float(parent.get_instance_id() % 17) * 0.37
+		if is_moving:
+			var gait_freq := 8.5 if _combat_role != "boss" else 5.2
+			var hop_amp := 0.11 if _combat_role != "boss" else 0.08
+			var sway_rad := 0.065 if _combat_role != "boss" else 0.045
+			parent.rotation.z = sin(anim_t * gait_freq) * sway_rad
+			parent.rotation.x = 0.06 + absf(sin(anim_t * gait_freq)) * 0.04
+			parent.scale = Vector3(_base_scale.x, _base_scale.y * (1.0 + absf(sin(anim_t * gait_freq)) * hop_amp), _base_scale.z)
+		else:
+			var breath := sin(anim_t * 2.6) * 0.028
+			parent.rotation.z = lerpf(parent.rotation.z, 0.0, clampf(delta * 8.0, 0.0, 1.0))
+			parent.rotation.x = lerpf(parent.rotation.x, breath * 0.5, clampf(delta * 8.0, 0.0, 1.0))
+			parent.scale = Vector3(_base_scale.x * (1.0 - breath * 0.4), _base_scale.y * (1.0 + breath), _base_scale.z * (1.0 - breath * 0.4))
+
+		# Fire glowing energy projectile every 1.8s with lunge/recoil animation
 		_combat_attack_timer += delta
 		if _combat_attack_timer >= 1.8:
 			_combat_attack_timer = 0.0
+			var recoil_tw := create_tween()
+			recoil_tw.tween_property(parent, "rotation:x", -0.14, 0.08)
+			recoil_tw.tween_property(parent, "rotation:x", 0.12, 0.09)
+			recoil_tw.tween_property(parent, "rotation:x", 0.0, 0.14)
 			_fire_energy_projectile(target)
 
-	# If boss, also trigger expanding ground-slam shockwave ring every 3.5s
+	# If boss, telegraph + trigger expanding ground-slam shockwave ring every 3.5s
 	if _combat_role == "boss":
 		_boss_shockwave_timer += delta
 		if _boss_shockwave_timer >= 3.5:
 			_boss_shockwave_timer = 0.0
-			_trigger_boss_shockwave()
+			var slam_tw := create_tween()
+			slam_tw.tween_property(parent, "scale", _base_scale * Vector3(1.14, 1.18, 1.14), 0.22)
+			slam_tw.tween_property(parent, "scale", _base_scale * Vector3(1.16, 0.86, 1.16), 0.10)
+			slam_tw.tween_callback(func():
+				if is_instance_valid(parent) and not _is_defeated:
+					_add_camera_trauma(0.5)
+					_trigger_boss_shockwave()
+			)
+			slam_tw.tween_property(parent, "scale", _base_scale, 0.18)
 
 func _find_nearest_combat_target() -> Node3D:
 	var best_target: Node3D = null

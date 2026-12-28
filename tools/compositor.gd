@@ -128,6 +128,7 @@ func compose_from_manifest(spec: Dictionary) -> int:
 					var gen := gltf_doc.generate_scene(gltf_state)
 					if gen is Node3D:
 						inst = gen as Node3D
+						inst.set_meta("source_glb", asset_path)
 						if ent_dict.has("color_hex"):
 							var tint := _parse_color(ent_dict["color_hex"], Color(0.85, 0.85, 0.90))
 							var mat := StandardMaterial3D.new()
@@ -822,6 +823,8 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 		if sun_color != null:
 			sun.light_color = _parse_color(sun_color, Color.WHITE)
 
+	_build_ambient_atmosphere(root, palette)
+
 	var ground_mesh_node: MeshInstance3D = null
 	var ground_floor := root.find_child("GroundFloor", true, false)
 	if ground_floor != null:
@@ -855,6 +858,60 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 		ground_mesh_node.set_surface_override_material(0, floor_mat)
 		if ground_mesh_node.mesh != null:
 			ground_mesh_node.mesh.material = floor_mat
+
+func _build_ambient_atmosphere(root: Node3D, palette: Dictionary) -> void:
+	var existing := root.find_child("AmbientAtmosphereParticles", true, false)
+	if existing != null:
+		return
+	var accent_col := _parse_color(
+		palette.get("sky_horizon", palette.get("sun_light_color", "#93c5fd")),
+		Color(0.75, 0.88, 1.0)
+	)
+	var particles := GPUParticles3D.new()
+	particles.name = "AmbientAtmosphereParticles"
+	particles.amount = 140
+	particles.lifetime = 5.5
+	particles.preprocess = 2.0
+	particles.visibility_aabb = AABB(Vector3(-32, -2, -32), Vector3(64, 24, 64))
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(24.0, 8.0, 24.0)
+	pmat.direction = Vector3(0.15, 0.35, 0.08)
+	pmat.spread = 35.0
+	pmat.initial_velocity_min = 0.35
+	pmat.initial_velocity_max = 1.2
+	pmat.gravity = Vector3(0.0, 0.12, 0.0)
+	pmat.scale_min = 0.06
+	pmat.scale_max = 0.16
+	particles.process_material = pmat
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.16, 0.16)
+	var mmat := StandardMaterial3D.new()
+	mmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mmat.albedo_color = Color(accent_col.r, accent_col.g, accent_col.b, 0.55)
+	mmat.emission_enabled = true
+	mmat.emission = accent_col
+	mmat.emission_energy_multiplier = 2.2
+	quad.material = mmat
+	particles.draw_pass_1 = quad
+	particles.position = Vector3(0.0, 6.0, 0.0)
+	root.add_child(particles)
+	particles.owner = root
+
+	# Add a subtle central atmospheric accent light so landmarks & characters pop
+	if root.find_child("AtmosphereAccentLight", true, false) == null:
+		var accent_light := OmniLight3D.new()
+		accent_light.name = "AtmosphereAccentLight"
+		accent_light.light_color = accent_col
+		accent_light.light_energy = 1.8
+		accent_light.omni_range = 24.0
+		accent_light.shadow_enabled = false
+		accent_light.position = Vector3(0.0, 7.5, -2.0)
+		root.add_child(accent_light)
+		accent_light.owner = root
 
 func _build_default_substrate() -> Node3D:
 	var root := Node3D.new()

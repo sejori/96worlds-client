@@ -8,6 +8,25 @@ extends CanvasLayer
 
 const DEFAULT_DIALOGUE_PATH: String = "res://dialogues/prison_break.dialogue"
 const GDD_DESIGN_PATH: String = "res://specs/gdd_design.json"
+const GAME_LOOP_CONFIG_PATH: String = "res://specs/game_loop_config.json"
+
+enum GameState { TITLE_MENU, PLAYING, PAUSED, VICTORY, DEFEAT }
+signal game_state_changed(new_state: int)
+
+var current_state: int = GameState.TITLE_MENU
+var _run_time_sec: float = 0.0
+var _showcase_title_timer: float = 0.0
+var _is_showcase_mode: bool = false
+var _loop_target_score: int = 0
+var _loop_tagline: String = ""
+var _had_boss_at_start: bool = false
+
+# Menu / Game Loop Panels
+var _title_overlay: Control = null
+var _pause_overlay: Control = null
+var _outcome_overlay: Control = null
+var _outcome_title_label: Label = null
+var _outcome_stats_label: Label = null
 
 # GDD design cached values
 var _gdd_boss_name: String = ""
@@ -63,13 +82,21 @@ var _keycap_active_style: StyleBoxFlat = null
 
 func _init() -> void:
 	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
 
 func _ready() -> void:
 	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_is_showcase_mode = _detect_showcase_mode()
 	_load_gdd_design()
+	_load_game_loop_config()
 	_load_and_cache_dialogue(DEFAULT_DIALOGUE_PATH)
 	_build_ui()
 	_ensure_world_nameplates()
+	_had_boss_at_start = _find_boss_node() != null
+	if get_tree().current_scene != null:
+		get_tree().current_scene.set_meta("game_loop_enabled", not _is_showcase_mode)
+	_set_game_state(GameState.TITLE_MENU)
 
 # -----------------------------------------------------------------------------
 # UI Construction
@@ -85,6 +112,7 @@ func _build_ui() -> void:
 	_build_telemetry_panel()
 	_build_dialogue_balloon()
 	_build_keycap_overlay()
+	_build_menu_and_loop_overlays()
 
 func _build_top_header() -> void:
 	_top_header_panel = PanelContainer.new()
@@ -574,6 +602,9 @@ func _style_progress_bar(bar: ProgressBar, fill_color: Color, bg_color: Color) -
 # -----------------------------------------------------------------------------
 func _process(delta: float) -> void:
 	_elapsed_time += delta
+	_update_game_loop(delta)
+	_update_camera_trauma(delta)
+
 	_scan_nameplates_timer += delta
 	if _scan_nameplates_timer >= 0.5:
 		_scan_nameplates_timer = 0.0
@@ -584,6 +615,265 @@ func _process(delta: float) -> void:
 	_update_dialogue_balloon(delta)
 	_update_keycap_overlay()
 	_update_world_nameplates()
+
+func _detect_showcase_mode() -> bool:
+	for a in OS.get_cmdline_args():
+		if a == "--showcase-demo" or a == "--write-movie":
+			return true
+	for a in OS.get_cmdline_user_args():
+		if a == "--showcase-demo":
+			return true
+	return false
+
+func _load_game_loop_config() -> void:
+	if not FileAccess.file_exists(GAME_LOOP_CONFIG_PATH):
+		return
+	var f := FileAccess.open(GAME_LOOP_CONFIG_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if parsed is Dictionary:
+		var d := parsed as Dictionary
+		_loop_target_score = int(d.get("target_score", 0))
+		_loop_tagline = str(d.get("tagline", "")).strip_edges()
+		if _gdd_zone_title.is_empty() and d.has("title"):
+			_gdd_zone_title = str(d.get("title", "")).strip_edges()
+
+func _build_menu_and_loop_overlays() -> void:
+	var title_text := _gdd_zone_title if not _gdd_zone_title.is_empty() else _determine_realm_title()
+	if title_text.length() > 48:
+		title_text = title_text.substr(0, 45) + "..."
+	var sub_text := _loop_tagline if not _loop_tagline.is_empty() else (
+		_gdd_dialogue_preview if not _gdd_dialogue_preview.is_empty() else "WASD Move · LMB Action · E Interact · SPACE Jump · ESC Pause"
+	)
+
+	# 1. Title Menu / Cinematic Splash Overlay
+	_title_overlay = Control.new()
+	_title_overlay.name = "TitleMenuOverlay"
+	_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE if _is_showcase_mode else Control.MOUSE_FILTER_STOP
+	_root_control.add_child(_title_overlay)
+
+	var t_panel := PanelContainer.new()
+	t_panel.set_anchors_preset(Control.PRESET_CENTER)
+	t_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	t_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	t_panel.offset_left = -260.0
+	t_panel.offset_right = 260.0
+	t_panel.offset_top = -105.0
+	t_panel.offset_bottom = 105.0
+	t_panel.add_theme_stylebox_override("panel", _create_panel_style(Color(0.05, 0.07, 0.12, 0.88), Color(0.28, 0.68, 1.0, 0.85), 14, 2))
+	_title_overlay.add_child(t_panel)
+
+	var t_box := VBoxContainer.new()
+	t_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	t_box.add_theme_constant_override("separation", 10)
+	t_panel.add_child(t_box)
+
+	var t_lbl := Label.new()
+	t_lbl.text = title_text.to_upper()
+	t_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t_lbl.add_theme_font_size_override("font_size", 22)
+	t_lbl.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
+	t_box.add_child(t_lbl)
+
+	var s_lbl := Label.new()
+	s_lbl.text = sub_text
+	s_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	s_lbl.add_theme_font_size_override("font_size", 12)
+	s_lbl.add_theme_color_override("font_color", Color(0.70, 0.80, 0.94))
+	t_box.add_child(s_lbl)
+
+	if not _is_showcase_mode:
+		var play_btn := Button.new()
+		play_btn.name = "PlayButton"
+		play_btn.text = "PLAY"
+		play_btn.pressed.connect(func(): _set_game_state(GameState.PLAYING))
+		t_box.add_child(play_btn)
+
+	# 2. Pause Overlay
+	_pause_overlay = Control.new()
+	_pause_overlay.name = "PauseOverlay"
+	_pause_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_overlay.visible = false
+	_root_control.add_child(_pause_overlay)
+
+	var p_panel := PanelContainer.new()
+	p_panel.set_anchors_preset(Control.PRESET_CENTER)
+	p_panel.offset_left = -160.0
+	p_panel.offset_right = 160.0
+	p_panel.offset_top = -85.0
+	p_panel.offset_bottom = 85.0
+	p_panel.add_theme_stylebox_override("panel", _create_panel_style(Color(0.05, 0.07, 0.12, 0.92), Color(0.4, 0.65, 0.95, 0.8), 12, 2))
+	_pause_overlay.add_child(p_panel)
+
+	var p_box := VBoxContainer.new()
+	p_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	p_box.add_theme_constant_override("separation", 10)
+	p_panel.add_child(p_box)
+
+	var p_lbl := Label.new()
+	p_lbl.text = "PAUSED"
+	p_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p_lbl.add_theme_font_size_override("font_size", 20)
+	p_box.add_child(p_lbl)
+
+	var resume_btn := Button.new()
+	resume_btn.text = "RESUME"
+	resume_btn.pressed.connect(func(): _set_game_state(GameState.PLAYING))
+	p_box.add_child(resume_btn)
+
+	var p_restart_btn := Button.new()
+	p_restart_btn.text = "RESTART"
+	p_restart_btn.pressed.connect(_restart_game)
+	p_box.add_child(p_restart_btn)
+
+	# 3. Victory / Defeat Outcome Overlay
+	_outcome_overlay = Control.new()
+	_outcome_overlay.name = "OutcomeOverlay"
+	_outcome_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_outcome_overlay.visible = false
+	_root_control.add_child(_outcome_overlay)
+
+	var o_panel := PanelContainer.new()
+	o_panel.set_anchors_preset(Control.PRESET_CENTER)
+	o_panel.offset_left = -200.0
+	o_panel.offset_right = 200.0
+	o_panel.offset_top = -95.0
+	o_panel.offset_bottom = 95.0
+	o_panel.add_theme_stylebox_override("panel", _create_panel_style(Color(0.05, 0.07, 0.12, 0.92), Color(1.0, 0.78, 0.25, 0.9), 14, 2))
+	_outcome_overlay.add_child(o_panel)
+
+	var o_box := VBoxContainer.new()
+	o_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	o_box.add_theme_constant_override("separation", 10)
+	o_panel.add_child(o_box)
+
+	_outcome_title_label = Label.new()
+	_outcome_title_label.text = "VICTORY"
+	_outcome_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_outcome_title_label.add_theme_font_size_override("font_size", 24)
+	o_box.add_child(_outcome_title_label)
+
+	_outcome_stats_label = Label.new()
+	_outcome_stats_label.text = "Score: 0 · Time: 00:00"
+	_outcome_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	o_box.add_child(_outcome_stats_label)
+
+	var replay_btn := Button.new()
+	replay_btn.text = "PLAY AGAIN"
+	replay_btn.pressed.connect(_restart_game)
+	o_box.add_child(replay_btn)
+
+func _set_game_state(new_state: int) -> void:
+	current_state = new_state
+	var state_names := ["TITLE_MENU", "PLAYING", "PAUSED", "VICTORY", "DEFEAT"]
+	if get_tree().current_scene != null and new_state >= 0 and new_state < state_names.size():
+		get_tree().current_scene.set_meta("game_state", state_names[new_state])
+	game_state_changed.emit(new_state)
+
+	if _title_overlay != null:
+		_title_overlay.visible = (new_state == GameState.TITLE_MENU)
+		if new_state == GameState.TITLE_MENU:
+			_title_overlay.modulate.a = 1.0
+	if _pause_overlay != null:
+		_pause_overlay.visible = (new_state == GameState.PAUSED)
+	if _outcome_overlay != null:
+		_outcome_overlay.visible = (new_state == GameState.VICTORY or new_state == GameState.DEFEAT)
+
+	if not _is_showcase_mode:
+		get_tree().paused = (new_state != GameState.PLAYING)
+
+func _restart_game() -> void:
+	get_tree().paused = false
+	if get_tree().current_scene != null:
+		get_tree().current_scene.set_meta("score", 0)
+		get_tree().current_scene.set_meta("harvested_total", 0)
+	get_tree().reload_current_scene()
+
+func _update_game_loop(delta: float) -> void:
+	if current_state == GameState.TITLE_MENU:
+		if _is_showcase_mode:
+			_showcase_title_timer += delta
+			if _showcase_title_timer >= 0.75:
+				var fade := clampf(1.0 - (_showcase_title_timer - 0.75) / 0.35, 0.0, 1.0)
+				if _title_overlay != null:
+					_title_overlay.modulate.a = fade
+				if _showcase_title_timer >= 1.1:
+					_set_game_state(GameState.PLAYING)
+		elif Input.is_action_just_pressed("ui_accept"):
+			_set_game_state(GameState.PLAYING)
+		return
+
+	if not _is_showcase_mode and Input.is_action_just_pressed("ui_cancel"):
+		if current_state == GameState.PLAYING:
+			_set_game_state(GameState.PAUSED)
+			return
+		elif current_state == GameState.PAUSED:
+			_set_game_state(GameState.PLAYING)
+			return
+
+	if current_state != GameState.PLAYING:
+		return
+
+	_run_time_sec += delta
+	if _is_showcase_mode:
+		return
+
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var cur_score: int = int(scene.get_meta("score", 0))
+	var mins: int = int(_run_time_sec) / 60
+	var secs: int = int(_run_time_sec) % 60
+	var stats_str := "Score: %d  ·  Time: %02d:%02d" % [cur_score, mins, secs]
+
+	# Victory check: boss defeated or target score reached
+	if _had_boss_at_start:
+		var boss := _find_boss_node()
+		if boss == null or (boss.has_meta("current_hp") and float(boss.get_meta("current_hp")) <= 0.0):
+			if _outcome_title_label != null:
+				_outcome_title_label.text = "VICTORY"
+			if _outcome_stats_label != null:
+				_outcome_stats_label.text = stats_str
+			_set_game_state(GameState.VICTORY)
+			return
+	elif _loop_target_score > 0 and cur_score >= _loop_target_score:
+		if _outcome_title_label != null:
+			_outcome_title_label.text = "VICTORY"
+		if _outcome_stats_label != null:
+			_outcome_stats_label.text = stats_str
+		_set_game_state(GameState.VICTORY)
+		return
+
+	# Defeat check: player HP <= 0
+	var player := _find_player_node()
+	if player != null and player.has_meta("current_hp") and float(player.get_meta("current_hp")) <= 0.0:
+		if _outcome_title_label != null:
+			_outcome_title_label.text = "DEFEATED"
+		if _outcome_stats_label != null:
+			_outcome_stats_label.text = stats_str
+		_set_game_state(GameState.DEFEAT)
+
+func _update_camera_trauma(delta: float) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var trauma: float = float(scene.get_meta("camera_trauma", 0.0))
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	if trauma > 0.005:
+		var shake := trauma * trauma * 0.28
+		var t := Time.get_ticks_msec() * 0.045
+		cam.h_offset = sin(t * 1.7) * shake
+		cam.v_offset = cos(t * 2.3) * shake
+		scene.set_meta("camera_trauma", maxf(0.0, trauma - delta * 1.8))
+	else:
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
 
 # -----------------------------------------------------------------------------
 # 1. Top Header Update

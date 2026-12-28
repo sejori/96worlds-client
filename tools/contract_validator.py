@@ -114,11 +114,60 @@ def validate_contract(root_dir: Path) -> Dict[str, object]:
         if conn_pattern not in tscn_text:
             errors.append(f"Missing signal connection: {sig_name} from {src}")
 
+    # Generic Quality & Game-Loop Evals (100% theme-agnostic)
+    extra_checks = 0
+
+    # 1. Atmosphere, lighting, fog clarity, and animated/reactive traits
+    extra_checks += 4
+    node_types = {info["type"] for info in nodes.values()}
+    if "WorldEnvironment" not in node_types:
+        errors.append("Scene missing WorldEnvironment node for skybox and atmosphere")
+    if "DirectionalLight3D" not in node_types:
+        errors.append("Scene missing DirectionalLight3D node for readable lighting")
+    fog_match = re.search(r"volumetric_fog_density\s*=\s*([0-9.]+)", tscn_text)
+    if fog_match and float(fog_match.group(1)) > 0.0085:
+        errors.append(f"Volumetric fog density {fog_match.group(1)} exceeds clarity limit (0.008)")
+    has_vfx_or_lights = ("GPUParticles3D" in node_types) or ("OmniLight3D" in node_types) or ("SpotLight3D" in node_types)
+    if not has_vfx_or_lights:
+        errors.append("Scene missing environment VFX or accent lighting (GPUParticles3D / OmniLight3D)")
+
+    # 2. Bespoke Sculta .glb integrity (when generated assets exist)
+    gen_dir = root_dir / "assets" / "generated"
+    if gen_dir.exists():
+        glbs = list(gen_dir.glob("*.glb"))
+        if glbs:
+            extra_checks += 2
+            tiny = [g.name for g in glbs if g.stat().st_size < 512]
+            if tiny:
+                errors.append(f"Corrupt or empty generated .glb assets (<512B): {', '.join(tiny)}")
+            if "source_glb" not in tscn_text and "_result" not in tscn_text and "assets/generated/" not in tscn_text:
+                errors.append("Generated .glb models exist on disk but none are instantiated in target_scene")
+
+    # 3. Menus & Complete Game Loop State Machine hooks in SceneReactiveOverlay.gd
+    overlay_path = root_dir / "scripts" / "ui" / "SceneReactiveOverlay.gd"
+    if overlay_path.exists():
+        extra_checks += 1
+        overlay_src = overlay_path.read_text(encoding="utf-8")
+        for token in ("TITLE_MENU", "PLAYING", "PAUSED", "VICTORY", "DEFEAT", "reload_current_scene"):
+            if token not in overlay_src:
+                errors.append(f"Game loop state machine missing '{token}' in SceneReactiveOverlay.gd")
+
+    # 4. Dialogue structural integrity
+    dialogue_path = root_dir / "dialogues" / "prison_break.dialogue"
+    if dialogue_path.exists():
+        extra_checks += 1
+        d_text = dialogue_path.read_text(encoding="utf-8")
+        if not re.search(r"^~\s+\w+", d_text, re.MULTILINE):
+            errors.append("Dialogue file missing '~ <node>' title header")
+        if not re.search(r"^[A-Za-z0-9 _-]+:\s+\S+", d_text, re.MULTILINE):
+            errors.append("Dialogue file missing 'Speaker: line' entry")
+
+    total_checks = len(contract.get("required_node_paths", [])) + len(contract.get("required_signals", [])) + 2 + extra_checks
     return {
         "status": "PASS" if len(errors) == 0 else "FAIL",
         "sprint_id": contract.get("sprint_id"),
         "target_scene": contract.get("target_scene"),
-        "passed": len(contract.get("required_node_paths", [])) + len(contract.get("required_signals", [])) + 2 - len(errors),
+        "passed": max(0, total_checks - len(errors)),
         "failed": len(errors),
         "errors": errors,
     }
