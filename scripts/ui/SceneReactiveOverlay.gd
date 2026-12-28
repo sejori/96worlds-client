@@ -888,14 +888,17 @@ func _update_game_loop(delta: float) -> void:
 		_set_game_state(GameState.VICTORY)
 		return
 
-	# Defeat check: player HP <= 0
-	var player := _find_player_node()
-	if player != null and player.has_meta("current_hp") and float(player.get_meta("current_hp")) <= 0.0:
-		if _outcome_title_label != null:
-			_outcome_title_label.text = "DEFEATED"
-		if _outcome_stats_label != null:
-			_outcome_stats_label.text = stats_str
-		_set_game_state(GameState.DEFEAT)
+	# Defeat check: player HP <= 0 (only when interactive game loop is enabled;
+	# showcase / DST respawn mode runs its own collapse + 2.0s respawn countdown)
+	var sc_defeat := get_tree().current_scene
+	if sc_defeat != null and bool(sc_defeat.get_meta("game_loop_enabled", false)):
+		var player := _find_player_node()
+		if player != null and player.has_meta("current_hp") and float(player.get_meta("current_hp")) <= 0.0:
+			if _outcome_title_label != null:
+				_outcome_title_label.text = "DEFEATED"
+			if _outcome_stats_label != null:
+				_outcome_stats_label.text = stats_str
+			_set_game_state(GameState.DEFEAT)
 
 func _update_camera_trauma(delta: float) -> void:
 	var scene := get_tree().current_scene

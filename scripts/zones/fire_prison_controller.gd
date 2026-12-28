@@ -596,8 +596,13 @@ func _update_hud_text() -> void:
 	var player_hp_val := 500
 	var shield_str := "OFF (Press E near %s)" % interactable_label
 	if player != null:
-		player_hp_val = int(player.get("hp"))
-		if bool(player.get("metal_shield_active")):
+		var raw_hp: Variant = player.get("hp")
+		if raw_hp != null:
+			player_hp_val = int(raw_hp)
+		else:
+			player_hp_val = int(player.get_meta("current_hp", 500.0))
+		var raw_shield: Variant = player.get("metal_shield_active")
+		if raw_shield != null and bool(raw_shield):
 			shield_str = "ACTIVE (80% DR)"
 	if _hud_label != null:
 		var mode_tag := "QUAD_DEBUG (Top-Down)" if quad_debug_enabled else "3RD_PERSON"

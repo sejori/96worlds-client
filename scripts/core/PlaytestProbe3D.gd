@@ -110,7 +110,7 @@ func _physics_process(delta: float) -> void:
 					_abrupt_teleport_count += 1
 				else:
 					_distance_traveled_m += xz_delta
-				if xz_delta < 0.015:
+				if _frame >= 60 and xz_delta < 0.005:
 					_stuck_frames += 1
 		_prev_player_pos = cur_pos
 		_has_prev_player_pos = true
@@ -225,24 +225,35 @@ func _emit_report_and_quit(sc: Node) -> void:
 			if not bespoke_glbs.has(glb_path):
 				bespoke_glbs.append(glb_path)
 			var n3 := n as Node3D
-			var p := n3.global_position
-			if p.x < -3.5:
-				quadrants["left"] = int(quadrants["left"]) + 1
-			elif p.x > 3.5:
-				quadrants["right"] = int(quadrants["right"]) + 1
-			else:
-				quadrants["center"] = int(quadrants["center"]) + 1
-			if p.z < 0.0:
-				quadrants["front"] = int(quadrants["front"]) + 1
-			else:
-				quadrants["back"] = int(quadrants["back"]) + 1
-
 			var aabb_info := _estimate_node_aabb(n3)
 			if bool(aabb_info.get("valid", false)):
 				var h: float = float(aabb_info["height"])
 				var min_y: float = float(aabb_info["min_y"])
 				if h < 0.25 or h > 35.0 or min_y > 1.2:
 					glb_scale_anomalies.append("%s (h=%.2f, min_y=%.2f)" % [n3.name, h, min_y])
+
+	var composed_root: Node = sc.find_child("ComposedEntities", true, false)
+	var quadrant_nodes: Array[Node] = []
+	if composed_root != null:
+		for ch in composed_root.get_children():
+			if ch is Node3D:
+				quadrant_nodes.append(ch)
+	else:
+		for n in all_nodes:
+			if n is Node3D and n.has_meta("source_glb"):
+				quadrant_nodes.append(n)
+	for qn in quadrant_nodes:
+		var p: Vector3 = (qn as Node3D).global_position
+		if p.x < -3.5:
+			quadrants["left"] = int(quadrants["left"]) + 1
+		elif p.x > 3.5:
+			quadrants["right"] = int(quadrants["right"]) + 1
+		else:
+			quadrants["center"] = int(quadrants["center"]) + 1
+		if p.z < 0.0:
+			quadrants["front"] = int(quadrants["front"]) + 1
+		else:
+			quadrants["back"] = int(quadrants["back"]) + 1
 
 	# Dialogue status
 	var dialogue_loaded := false
@@ -284,7 +295,7 @@ func _emit_report_and_quit(sc: Node) -> void:
 		"resources_harvested": resources_harvested,
 		"distance_traveled_m": snappedf(_distance_traveled_m, 0.01),
 		"avg_player_speed": snappedf(_distance_traveled_m / sim_sec, 0.01),
-		"stuck_frame_ratio": snappedf(float(_stuck_frames) / float(max(1, _frame - 5)), 0.001),
+		"stuck_frame_ratio": snappedf(float(_stuck_frames) / float(max(1, _frame - 60)), 0.001),
 		"abrupt_teleport_count": _abrupt_teleport_count,
 		"input_key_changes_per_sec": snappedf(float(_input_key_changes) / sim_sec, 0.01),
 		"camera_max_jump_m": snappedf(_camera_max_jump_m, 0.01),

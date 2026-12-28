@@ -90,10 +90,19 @@ func _mount_zone(zone_instance: Node) -> void:
 	_ensure_active_camera(zone_instance)
 	ModularEntityTraitsScript.ensure_scene_traits(zone_instance)
 	_ensure_reactive_overlay(zone_instance)
-	if is_showcase_demo_mode() or is_playtest_probe_mode():
+	var is_dst: bool = is_dst_fuzz_mode()
+	var is_showcase: bool = is_showcase_demo_mode()
+	var is_probe: bool = is_playtest_probe_mode()
+	if (is_showcase or is_probe) and not is_dst:
 		_ensure_showcase_agent(zone_instance)
-	if is_playtest_probe_mode():
+	if is_probe:
 		_ensure_playtest_probe(zone_instance)
+	if not is_showcase and not is_probe:
+		_ensure_player_controller(zone_instance)
+	if is_dst:
+		_ensure_dst_fuzzer(zone_instance)
+	if not is_showcase and not is_probe and not is_dst:
+		_ensure_touch_controls(zone_instance)
 
 static func is_showcase_demo_mode() -> bool:
 	var all_args: PackedStringArray = OS.get_cmdline_args()
@@ -110,6 +119,49 @@ static func is_playtest_probe_mode() -> bool:
 		if arg == "--playtest-probe":
 			return true
 	return false
+
+static func is_dst_fuzz_mode() -> bool:
+	var all_args: PackedStringArray = OS.get_cmdline_args()
+	all_args.append_array(OS.get_cmdline_user_args())
+	for arg in all_args:
+		if arg == "--dst-fuzz":
+			return true
+	return false
+
+static func _ensure_player_controller(zone_instance: Node) -> void:
+	var pc: Node = zone_instance.find_child("PlayerCharacter", true, false)
+	if pc is CharacterBody3D and pc.get_script() == null:
+		var ctrl_script: Variant = load("res://scripts/controllers/player_controller.gd")
+		if ctrl_script != null:
+			pc.set_script(ctrl_script)
+
+static func _ensure_dst_fuzzer(zone_instance: Node) -> void:
+	if zone_instance.get_node_or_null("DeterministicSimFuzzer") == null:
+		var fuzzer_script: Variant = load("res://scripts/core/DeterministicSimFuzzer.gd")
+		if fuzzer_script != null:
+			var fuzzer: Node = fuzzer_script.new()
+			fuzzer.name = "DeterministicSimFuzzer"
+			zone_instance.add_child(fuzzer)
+
+static func _ensure_touch_controls(zone_instance: Node) -> void:
+	if zone_instance.get_node_or_null("TouchControlsOverlay") != null:
+		return
+	var packed: PackedScene = load("res://scenes/ui/controls/TouchControlsOverlay.tscn") as PackedScene
+	if packed == null:
+		return
+	var overlay: CanvasLayer = packed.instantiate() as CanvasLayer
+	if overlay == null:
+		return
+	overlay.name = "TouchControlsOverlay"
+	zone_instance.add_child(overlay)
+	if overlay.has_signal("camera_look_requested"):
+		overlay.connect("camera_look_requested", func(rel: Vector2):
+			var players: Array[Node] = zone_instance.get_tree().get_nodes_in_group("player")
+			for p in players:
+				if p.has_method("apply_camera_look"):
+					p.call("apply_camera_look", rel)
+					break
+		)
 
 static func _ensure_playtest_probe(zone_instance: Node) -> void:
 	if zone_instance.get_node_or_null("PlaytestProbe3D") == null:
@@ -149,7 +201,7 @@ static func _ensure_environment_and_lighting(zone_instance: Node) -> void:
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_energy = 1.0
 		env.glow_enabled = true
-		env.volumetric_fog_enabled = true
+		env.volumetric_fog_enabled = not OS.has_feature("web")
 		env.volumetric_fog_density = 0.015
 		env_node.environment = env
 		zone_instance.add_child(env_node)

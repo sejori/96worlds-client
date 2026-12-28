@@ -23,3 +23,14 @@ func _gui_input(event: InputEvent) -> void:
 		var delta_vec: Vector2 = event.relative * sensitivity
 		camera_look_dragged.emit(delta_vec)
 		accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and touch_id == -1:
+			touch_id = -2
+			accept_event()
+		elif not event.pressed and touch_id == -2:
+			touch_id = -1
+			accept_event()
+	elif event is InputEventMouseMotion and touch_id == -2:
+		var delta_vec_m: Vector2 = event.relative * sensitivity
+		camera_look_dragged.emit(delta_vec_m)
+		accept_event()

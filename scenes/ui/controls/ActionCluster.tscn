@@ -1,70 +1,107 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scenes/ui/controls/ActionCluster.gd" id="1_actcluster"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_primary"]
-bg_color = Color(0.08, 0.18, 0.32, 0.8)
+bg_color = Color(0.08, 0.18, 0.32, 0.84)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.22, 0.74, 0.97, 0.85)
-corner_radius_top_left = 38
-corner_radius_top_right = 38
-corner_radius_bottom_right = 38
-corner_radius_bottom_left = 38
+border_color = Color(0.22, 0.74, 0.97, 0.9)
+corner_radius_top_left = 36
+corner_radius_top_right = 36
+corner_radius_bottom_right = 36
+corner_radius_bottom_left = 36
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_primary_pressed"]
-bg_color = Color(0.22, 0.74, 0.97, 0.9)
-corner_radius_top_left = 38
-corner_radius_top_right = 38
-corner_radius_bottom_right = 38
-corner_radius_bottom_left = 38
+bg_color = Color(0.22, 0.74, 0.97, 0.92)
+corner_radius_top_left = 36
+corner_radius_top_right = 36
+corner_radius_bottom_right = 36
+corner_radius_bottom_left = 36
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_secondary"]
-bg_color = Color(0.18, 0.14, 0.08, 0.8)
+bg_color = Color(0.18, 0.14, 0.08, 0.84)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.98, 0.75, 0.14, 0.85)
-corner_radius_top_left = 32
-corner_radius_top_right = 32
-corner_radius_bottom_right = 32
-corner_radius_bottom_left = 32
+border_color = Color(0.98, 0.75, 0.14, 0.88)
+corner_radius_top_left = 30
+corner_radius_top_right = 30
+corner_radius_bottom_right = 30
+corner_radius_bottom_left = 30
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_utility"]
+bg_color = Color(0.12, 0.15, 0.22, 0.82)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.65, 0.75, 0.88, 0.8)
+corner_radius_top_left = 26
+corner_radius_top_right = 26
+corner_radius_bottom_right = 26
+corner_radius_bottom_left = 26
 
 [node name="ActionCluster" type="Control"]
-custom_minimum_size = Vector2(210, 160)
+custom_minimum_size = Vector2(210, 170)
 layout_mode = 3
 anchors_preset = 0
 offset_right = 210.0
-offset_bottom = 160.0
+offset_bottom = 170.0
 mouse_filter = 1
 script = ExtResource("1_actcluster")
 
-[node name="SecondaryButton" type="Button" parent="."]
-custom_minimum_size = Vector2(64, 64)
+[node name="PauseButton" type="Button" parent="."]
+custom_minimum_size = Vector2(56, 42)
 layout_mode = 0
-offset_left = 12.0
-offset_top = 10.0
-offset_right = 76.0
-offset_bottom = 74.0
+offset_left = 142.0
+offset_top = 4.0
+offset_right = 198.0
+offset_bottom = 46.0
 focus_mode = 0
-theme_override_font_sizes/font_size = 12
+theme_override_font_sizes/font_size = 10
+theme_override_styles/normal = SubResource("StyleBoxFlat_utility")
+text = "PAUSE"
+
+[node name="SecondaryButton" type="Button" parent="."]
+custom_minimum_size = Vector2(60, 60)
+layout_mode = 0
+offset_left = 16.0
+offset_top = 18.0
+offset_right = 76.0
+offset_bottom = 78.0
+focus_mode = 0
+theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleBoxFlat_secondary")
-text = "SHIELD
+text = "USE
 (E)"
 
-[node name="PrimaryButton" type="Button" parent="."]
-custom_minimum_size = Vector2(76, 76)
+[node name="JumpButton" type="Button" parent="."]
+custom_minimum_size = Vector2(60, 60)
 layout_mode = 0
-offset_left = 98.0
-offset_top = 46.0
-offset_right = 174.0
-offset_bottom = 122.0
+offset_left = 16.0
+offset_top = 92.0
+offset_right = 76.0
+offset_bottom = 152.0
 focus_mode = 0
-theme_override_font_sizes/font_size = 13
+theme_override_font_sizes/font_size = 11
+theme_override_styles/normal = SubResource("StyleBoxFlat_utility")
+text = "JUMP
+(SPC)"
+
+[node name="PrimaryButton" type="Button" parent="."]
+custom_minimum_size = Vector2(72, 72)
+layout_mode = 0
+offset_left = 104.0
+offset_top = 64.0
+offset_right = 176.0
+offset_bottom = 136.0
+focus_mode = 0
+theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleBoxFlat_primary")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_primary_pressed")
-text = "LANCE
-(A)"
+text = "ATTACK
+(F)"

@@ -21,7 +21,7 @@ func _ready() -> void:
 	_setup_skeletal_ik()
 
 func _ensure_collision_and_visuals() -> void:
-	if get_node_or_null("PlayerCollider") == null:
+	if find_children("", "CollisionShape3D", true, false).is_empty():
 		var col := CollisionShape3D.new()
 		col.name = "PlayerCollider"
 		var cap := CapsuleShape3D.new()
@@ -31,7 +31,7 @@ func _ensure_collision_and_visuals() -> void:
 		col.position = Vector3(0.0, 0.9, 0.0)
 		add_child(col)
 
-	if get_node_or_null("PlayerMesh") == null:
+	if find_children("", "MeshInstance3D", true, false).is_empty():
 		var mesh_inst := MeshInstance3D.new()
 		mesh_inst.name = "PlayerMesh"
 		var cap_mesh := CapsuleMesh.new()
@@ -77,6 +77,9 @@ func _setup_skeletal_ik() -> void:
 		_ik_modifier.name = "FootPlacement_IKModifier3D"
 		skeleton.add_child(_ik_modifier)
 
+func apply_camera_look(relative: Vector2) -> void:
+	rotation.y -= relative.x * 0.005
+
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= 9.8 * delta
@@ -84,8 +87,11 @@ func _physics_process(delta: float) -> void:
 		global_position.y = 0.2
 		velocity.y = 0.0
 
+	if InputMap.has_action("jump") and Input.is_action_just_pressed("jump") and (is_on_floor() or global_position.y <= 0.25):
+		velocity.y = JUMP_VELOCITY
+
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	var direction := Vector3(input_dir.x, 0.0, input_dir.y).normalized()
+	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	if direction.length() > 0.01:
 		velocity.x = direction.x * MOVE_SPEED
 		velocity.z = direction.z * MOVE_SPEED

@@ -32,6 +32,11 @@ var settings: Dictionary = {}
 var active_scheme: String = PROFILE_DESKTOP_KBM
 var last_input_type: String = "kbm" # "touch", "gamepad", "kbm"
 var _stick_deadzone: float = 0.15
+var _forced_touch_override: int = -1 # -1 auto, 0 forced off, 1 forced on
+
+func set_touch_controls_override(enabled: bool) -> void:
+	_forced_touch_override = 1 if enabled else 0
+	refresh_active_scheme(true)
 
 func _init() -> void:
 	load_settings()
@@ -79,12 +84,20 @@ func _on_joy_connection_changed(_device: int, connected: bool) -> void:
 	refresh_active_scheme()
 
 func resolve_profile(os_name: String, has_touch: bool, joypad_count: int, last_input: String = "") -> String:
+	if _forced_touch_override == 1:
+		return PROFILE_MOBILE_TOUCH
+	if _forced_touch_override == 0:
+		return PROFILE_DESKTOP_KBM
+
 	var mode: String = get_controls_config().get("profile_mode", PROFILE_AUTO)
 	if mode != PROFILE_AUTO:
 		return mode
 
 	var keep_ptt: bool = bool(get_controls_config().get("keep_voice_ptt_on_screen", true))
 	var auto_hide: bool = bool(get_controls_config().get("auto_hide_touch_on_gamepad", true))
+
+	if os_name == "Web" and has_touch:
+		return PROFILE_MOBILE_TOUCH
 
 	if os_name in ["iOS", "Android"]:
 		if joypad_count > 0 and (last_input == "gamepad" or last_input == ""):

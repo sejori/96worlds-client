@@ -45,6 +45,16 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and event.index == touch_id:
 		_drag_touch(event.position)
 		accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and touch_id == -1:
+			_start_touch(-2, event.position)
+			accept_event()
+		elif not event.pressed and touch_id == -2:
+			_stop_touch()
+			accept_event()
+	elif event is InputEventMouseMotion and touch_id == -2 and is_pressed:
+		_drag_touch(event.position)
+		accept_event()
 
 func _start_touch(idx: int, pos: Vector2) -> void:
 	touch_id = idx
