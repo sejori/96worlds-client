@@ -373,8 +373,6 @@ func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, su
 			mesh_inst.material_override = _build_procedural_ground_material(base_col)
 
 	_build_horizon_vista(substrate_group, base_col)
-				f_mat.metallic = 0.15
-				mesh_inst.set_surface_override_material(0, f_mat)
 
 	# Optional glowing liquid / lava sub-plane
 	if substrate.has("liquid_color") or substrate.has("liquid_level"):
