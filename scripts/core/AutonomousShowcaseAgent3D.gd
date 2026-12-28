@@ -33,6 +33,11 @@ var _tactical_clash_cooldown: float = 0.0
 var _pulse_timers: Dictionary = {} # key_name -> remaining_sec
 var _active_action_caption: String = "WASD · Explore"
 var _voxel_hotbar_slot: int = 1
+var _hero_anim_phase: float = 0.0
+var _hero_left_leg: Node3D = null
+var _hero_right_leg: Node3D = null
+var _hero_left_arm: Node3D = null
+var _hero_right_arm: Node3D = null
 
 func _ready() -> void:
 	# Priority 100 ensures camera director runs after CameraHost3D and other controllers
@@ -146,53 +151,142 @@ func _ensure_visible_hero_mesh() -> void:
 	if protagonist == null:
 		return
 
+	# Hide any bare primitive CapsuleMesh so our articulated 3D character rig shines
 	var existing_meshes := protagonist.find_children("", "MeshInstance3D", true, false)
-	var has_visible_body := false
 	for m in existing_meshes:
-		if m is MeshInstance3D and (m as MeshInstance3D).visible and (m as MeshInstance3D).mesh != null:
-			has_visible_body = true
-			break
+		if m is MeshInstance3D and (m as MeshInstance3D).mesh is CapsuleMesh:
+			(m as MeshInstance3D).visible = false
 
-	if not has_visible_body:
-		var avatar_root := Node3D.new()
-		avatar_root.name = "ShowcaseHeroAvatar"
+	if protagonist.get_node_or_null("ShowcaseHeroAvatar") != null:
+		return
 
-		# Torso / Armor Capsule
-		var body_mesh := MeshInstance3D.new()
-		body_mesh.name = "ArmorCapsule"
-		var cap := CapsuleMesh.new()
-		cap.radius = 0.45
-		cap.height = 1.8
-		body_mesh.mesh = cap
+	var avatar_root := Node3D.new()
+	avatar_root.name = "ShowcaseHeroAvatar"
 
-		var steel_mat := StandardMaterial3D.new()
-		steel_mat.albedo_color = Color(0.12, 0.20, 0.32) # Sleek steel blue
-		steel_mat.metallic = 0.85
-		steel_mat.roughness = 0.30
-		steel_mat.emission_enabled = true
-		steel_mat.emission = Color(0.10, 0.65, 0.95) # Glowing cyan armor trim
-		steel_mat.emission_energy_multiplier = 1.8
-		body_mesh.set_surface_override_material(0, steel_mat)
-		body_mesh.position = Vector3(0.0, 0.9, 0.0)
-		avatar_root.add_child(body_mesh)
+	var armor_mat := StandardMaterial3D.new()
+	armor_mat.albedo_color = Color(0.16, 0.24, 0.38)
+	armor_mat.metallic = 0.72
+	armor_mat.roughness = 0.30
 
-		# Visor Box
-		var visor_mesh := MeshInstance3D.new()
-		visor_mesh.name = "Visor"
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.42, 0.16, 0.26)
-		visor_mesh.mesh = bm
+	var accent_mat := StandardMaterial3D.new()
+	accent_mat.albedo_color = Color(0.10, 0.75, 0.98)
+	accent_mat.emission_enabled = true
+	accent_mat.emission = Color(0.10, 0.78, 1.0)
+	accent_mat.emission_energy_multiplier = 2.6
 
-		var visor_mat := StandardMaterial3D.new()
-		visor_mat.albedo_color = Color(0.0, 0.90, 1.0)
-		visor_mat.emission_enabled = true
-		visor_mat.emission = Color(0.0, 0.90, 1.0)
-		visor_mat.emission_energy_multiplier = 4.0
-		visor_mesh.set_surface_override_material(0, visor_mat)
-		visor_mesh.position = Vector3(0.0, 1.45, -0.32)
-		avatar_root.add_child(visor_mesh)
+	var dark_mat := StandardMaterial3D.new()
+	dark_mat.albedo_color = Color(0.10, 0.12, 0.16)
+	dark_mat.roughness = 0.65
 
-		protagonist.add_child(avatar_root)
+	var cape_mat := StandardMaterial3D.new()
+	cape_mat.albedo_color = Color(0.76, 0.16, 0.18)
+	cape_mat.roughness = 0.75
+
+	# Torso & chest core
+	var torso := MeshInstance3D.new()
+	var torso_box := BoxMesh.new()
+	torso_box.size = Vector3(0.58, 0.68, 0.34)
+	torso.mesh = torso_box
+	torso.material_override = armor_mat
+	torso.position = Vector3(0.0, 1.12, 0.0)
+	avatar_root.add_child(torso)
+
+	var core := MeshInstance3D.new()
+	var core_box := BoxMesh.new()
+	core_box.size = Vector3(0.18, 0.18, 0.37)
+	core.mesh = core_box
+	core.material_override = accent_mat
+	core.position = Vector3(0.0, 1.18, 0.0)
+	avatar_root.add_child(core)
+
+	# Shoulder Pauldrons
+	for side in [-1.0, 1.0]:
+		var pauldron := MeshInstance3D.new()
+		var p_box := BoxMesh.new()
+		p_box.size = Vector3(0.24, 0.22, 0.36)
+		pauldron.mesh = p_box
+		pauldron.material_override = armor_mat
+		pauldron.position = Vector3(side * 0.38, 1.38, 0.0)
+		avatar_root.add_child(pauldron)
+
+	# Helmet Head + Glowing Visor
+	var head := MeshInstance3D.new()
+	var head_box := BoxMesh.new()
+	head_box.size = Vector3(0.38, 0.38, 0.40)
+	head.mesh = head_box
+	head.material_override = armor_mat
+	head.position = Vector3(0.0, 1.68, 0.0)
+	avatar_root.add_child(head)
+
+	var visor := MeshInstance3D.new()
+	var v_box := BoxMesh.new()
+	v_box.size = Vector3(0.34, 0.12, 0.14)
+	visor.mesh = v_box
+	visor.material_override = accent_mat
+	visor.position = Vector3(0.0, 1.69, -0.17)
+	avatar_root.add_child(visor)
+
+	# Cloak on back
+	var cape := MeshInstance3D.new()
+	var cape_box := BoxMesh.new()
+	cape_box.size = Vector3(0.52, 0.92, 0.06)
+	cape.mesh = cape_box
+	cape.material_override = cape_mat
+	cape.position = Vector3(0.0, 0.96, 0.22)
+	cape.rotation_degrees.x = 12.0
+	avatar_root.add_child(cape)
+
+	# Articulated Legs
+	_hero_left_leg = Node3D.new()
+	_hero_left_leg.position = Vector3(-0.16, 0.78, 0.0)
+	avatar_root.add_child(_hero_left_leg)
+	var ll_mesh := MeshInstance3D.new()
+	var leg_box := BoxMesh.new()
+	leg_box.size = Vector3(0.22, 0.76, 0.24)
+	ll_mesh.mesh = leg_box
+	ll_mesh.material_override = dark_mat
+	ll_mesh.position = Vector3(0.0, -0.38, 0.0)
+	_hero_left_leg.add_child(ll_mesh)
+
+	_hero_right_leg = Node3D.new()
+	_hero_right_leg.position = Vector3(0.16, 0.78, 0.0)
+	avatar_root.add_child(_hero_right_leg)
+	var rl_mesh := MeshInstance3D.new()
+	rl_mesh.mesh = leg_box
+	rl_mesh.material_override = dark_mat
+	rl_mesh.position = Vector3(0.0, -0.38, 0.0)
+	_hero_right_leg.add_child(rl_mesh)
+
+	# Articulated Arms + Right-Hand Energy Blade
+	_hero_left_arm = Node3D.new()
+	_hero_left_arm.position = Vector3(-0.40, 1.32, 0.0)
+	avatar_root.add_child(_hero_left_arm)
+	var la_mesh := MeshInstance3D.new()
+	var arm_box := BoxMesh.new()
+	arm_box.size = Vector3(0.18, 0.62, 0.20)
+	la_mesh.mesh = arm_box
+	la_mesh.material_override = armor_mat
+	la_mesh.position = Vector3(0.0, -0.28, 0.0)
+	_hero_left_arm.add_child(la_mesh)
+
+	_hero_right_arm = Node3D.new()
+	_hero_right_arm.position = Vector3(0.40, 1.32, 0.0)
+	avatar_root.add_child(_hero_right_arm)
+	var ra_mesh := MeshInstance3D.new()
+	ra_mesh.mesh = arm_box
+	ra_mesh.material_override = armor_mat
+	ra_mesh.position = Vector3(0.0, -0.28, 0.0)
+	_hero_right_arm.add_child(ra_mesh)
+
+	var blade := MeshInstance3D.new()
+	var blade_box := BoxMesh.new()
+	blade_box.size = Vector3(0.08, 0.10, 1.05)
+	blade.mesh = blade_box
+	blade.material_override = accent_mat
+	blade.position = Vector3(0.0, -0.52, -0.52)
+	_hero_right_arm.add_child(blade)
+
+	protagonist.add_child(avatar_root)
 
 # -----------------------------------------------------------------------------
 # Utility AI Process Loop
@@ -323,6 +417,19 @@ func _emit_showcase_input_state(delta: float, mode_label: String) -> void:
 		caption = "+".join(move_labels) + " · " + mode_label
 	else:
 		caption = "WASD · " + mode_label
+
+	# Animate articulated hero limbs based on horizontal speed & attack pulse
+	if protagonist != null and is_instance_valid(protagonist):
+		var spd := Vector2(protagonist.velocity.x, protagonist.velocity.z).length()
+		if spd > 0.35:
+			_hero_anim_phase += delta * clampf(spd * 1.4, 4.0, 14.0)
+			var swing := sin(_hero_anim_phase) * 0.65
+			if _hero_left_leg != null: _hero_left_leg.rotation.x = swing
+			if _hero_right_leg != null: _hero_right_leg.rotation.x = -swing
+			if _hero_left_arm != null: _hero_left_arm.rotation.x = -swing * 0.7
+			if _hero_right_arm != null: _hero_right_arm.rotation.x = swing * 0.7
+		if active_keys.has("LMB") and _hero_right_arm != null:
+			_hero_right_arm.rotation.x = -1.25
 
 	var root := get_tree().root
 	if root != null:

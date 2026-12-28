@@ -349,7 +349,13 @@ func _apply_substrate(scene_root: Node3D, substrate: Dictionary) -> void:
 			_apply_flat_arena_substrate(scene_root, substrate_group, substrate)
 
 func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
-	var floor_size: float = float(substrate.get("size", 48.0))
+	# Always extend ground to the horizon (>= 260m) so the world never looks like a floating slab
+	var floor_size: float = maxf(float(substrate.get("size", 260.0)), 260.0)
+	var base_col := Color(0.22, 0.25, 0.28, 1.0)
+	if substrate.has("floor_color") or substrate.has("floor_albedo"):
+		var raw_col: Variant = substrate.get("floor_color", substrate.get("floor_albedo", null))
+		if raw_col != null:
+			base_col = _parse_color(raw_col, base_col)
 
 	# Update existing GroundFloor if present
 	var ground_floor := scene_root.find_child("GroundFloor", true, false) as StaticBody3D
@@ -364,13 +370,9 @@ func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, su
 			mesh_inst = meshes[0] as MeshInstance3D
 		if mesh_inst != null and mesh_inst.mesh is BoxMesh:
 			(mesh_inst.mesh as BoxMesh).size = Vector3(floor_size, 0.4, floor_size)
+			mesh_inst.material_override = _build_procedural_ground_material(base_col)
 
-		if substrate.has("floor_color") or substrate.has("floor_albedo"):
-			var raw_col: Variant = substrate.get("floor_color", substrate.get("floor_albedo", null))
-			if raw_col != null and mesh_inst != null:
-				var f_mat := StandardMaterial3D.new()
-				f_mat.albedo_color = _parse_color(raw_col, Color(0.2, 0.22, 0.24, 1.0))
-				f_mat.roughness = 0.85
+	_build_horizon_vista(substrate_group, base_col)
 				f_mat.metallic = 0.15
 				mesh_inst.set_surface_override_material(0, f_mat)
 
@@ -863,39 +865,52 @@ func _build_default_substrate() -> Node3D:
 	if ResourceLoader.exists(arena_script_path):
 		root.set_script(load(arena_script_path))
 
-	# 1. WorldEnvironment
+	# 1. WorldEnvironment — rich atmospheric skybox + horizon depth fog + ACES tonemap
 	var env_node := WorldEnvironment.new()
 	env_node.name = "WorldEnvironment"
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.14, 0.28, 0.56, 1.0)
+	sky_mat.sky_horizon_color = Color(0.58, 0.72, 0.86, 1.0)
+	sky_mat.sky_curve = 0.18
+	sky_mat.ground_bottom_color = Color(0.12, 0.14, 0.18, 1.0)
+	sky_mat.ground_horizon_color = Color(0.45, 0.54, 0.65, 1.0)
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 12.0
+	sky_mat.sun_curve = 0.12
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.0
+	env.ambient_light_energy = 0.85
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.015
+	env.glow_bloom = 0.16
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.50, 0.62, 0.76, 1.0)
+	env.fog_density = 0.0035
+	env.fog_aerial_perspective = 0.65
+	env.volumetric_fog_enabled = false
 	env_node.environment = env
 	root.add_child(env_node)
 
 	# 2. DirectionalLight3D
 	var sun := DirectionalLight3D.new()
 	sun.name = "DirectionalLight3D"
-	sun.rotation_degrees = Vector3(-45.0, 30.0, 0.0)
-	sun.light_energy = 1.4
+	sun.rotation_degrees = Vector3(-42.0, 32.0, 0.0)
+	sun.light_energy = 1.85
 	sun.shadow_enabled = true
 	root.add_child(sun)
 
-	# 3. NavigationRegion3D with GroundFloor StaticBody3D
+	# 3. NavigationRegion3D with Horizon-Scale Textured GroundFloor
 	var nav_region := NavigationRegion3D.new()
 	nav_region.name = "NavigationRegion3D"
 	var nav_mesh := NavigationMesh.new()
 	nav_mesh.agent_radius = 0.6
 	nav_mesh.agent_max_slope = 40.0
 	nav_mesh.vertices = PackedVector3Array([
-		Vector3(-24, 0, -24), Vector3(-24, 0, 24), Vector3(24, 0, 24), Vector3(24, 0, -24)
+		Vector3(-40, 0, -40), Vector3(-40, 0, 40), Vector3(40, 0, 40), Vector3(40, 0, -40)
 	])
 	nav_mesh.polygons = [PackedInt32Array([0, 1, 2, 3])]
 	nav_region.navigation_mesh = nav_mesh
@@ -906,7 +921,7 @@ func _build_default_substrate() -> Node3D:
 	floor_body.collision_layer = 1
 	var floor_col := CollisionShape3D.new()
 	var floor_box := BoxShape3D.new()
-	floor_box.size = Vector3(48.0, 0.4, 48.0)
+	floor_box.size = Vector3(280.0, 0.4, 280.0)
 	floor_col.shape = floor_box
 	floor_body.add_child(floor_col)
 
@@ -914,11 +929,7 @@ func _build_default_substrate() -> Node3D:
 	floor_mesh.name = "GroundMesh"
 	var box_mesh := BoxMesh.new()
 	box_mesh.size = floor_box.size
-	var floor_mat := StandardMaterial3D.new()
-	floor_mat.albedo_color = Color(0.2, 0.22, 0.24, 1.0)
-	floor_mat.roughness = 0.85
-	floor_mat.metallic = 0.15
-	box_mesh.material = floor_mat
+	box_mesh.material = _build_procedural_ground_material(Color(0.24, 0.27, 0.30, 1.0))
 	floor_mesh.mesh = box_mesh
 	floor_body.add_child(floor_mesh)
 	nav_region.add_child(floor_body)
@@ -981,3 +992,68 @@ func _set_owner_for_dynamic_children(node: Node, scene_owner: Node) -> void:
 		if child.owner == null or child.owner == scene_owner:
 			child.owner = scene_owner
 			_set_owner_for_dynamic_children(child, scene_owner)
+
+
+func _build_procedural_ground_material(base_color: Color, metallic: float = 0.12, roughness: float = 0.84) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = base_color
+	mat.metallic = metallic
+	mat.roughness = roughness
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3(0.14, 0.14, 0.14)
+
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.045
+	noise.fractal_octaves = 4
+
+	var albedo_tex := NoiseTexture2D.new()
+	albedo_tex.width = 256
+	albedo_tex.height = 256
+	albedo_tex.seamless = true
+	albedo_tex.noise = noise
+	var grad := Gradient.new()
+	grad.set_color(0, base_color.darkened(0.26))
+	grad.set_color(1, base_color.lightened(0.18))
+	albedo_tex.color_ramp = grad
+	mat.albedo_texture = albedo_tex
+
+	var normal_tex := NoiseTexture2D.new()
+	normal_tex.width = 256
+	normal_tex.height = 256
+	normal_tex.seamless = true
+	normal_tex.as_normal_map = true
+	normal_tex.bump_strength = 4.5
+	normal_tex.noise = noise
+	mat.normal_enabled = true
+	mat.normal_texture = normal_tex
+	mat.normal_scale = 0.85
+	return mat
+
+func _build_horizon_vista(parent: Node3D, base_color: Color) -> void:
+	if parent.get_node_or_null("HorizonVistaRing") != null:
+		return
+	var vista := Node3D.new()
+	vista.name = "HorizonVistaRing"
+	parent.add_child(vista)
+
+	var mountain_mat := _build_procedural_ground_material(base_color.darkened(0.15), 0.05, 0.92)
+	var ridge_count := 20
+	for i in range(ridge_count):
+		var angle := (TAU * float(i)) / float(ridge_count)
+		var dist := 68.0 + float((i * 19) % 34)
+		var height := 18.0 + float((i * 13) % 26)
+		var radius := 12.0 + float((i * 7) % 14)
+
+		var peak := MeshInstance3D.new()
+		peak.name = "HorizonRidge_%02d" % i
+		var cone := CylinderMesh.new()
+		cone.top_radius = radius * 0.14
+		cone.bottom_radius = radius
+		cone.height = height
+		cone.radial_segments = 6
+		peak.mesh = cone
+		peak.material_override = mountain_mat
+		peak.position = Vector3(cos(angle) * dist, height * 0.45 - 0.5, sin(angle) * dist)
+		peak.rotation_degrees.y = float((i * 37) % 360)
+		vista.add_child(peak)
