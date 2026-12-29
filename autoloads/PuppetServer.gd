@@ -54,7 +54,7 @@ func _ready() -> void:
 			_record_frames_leaf = arg.trim_prefix("--record-frames-subdir=").strip_edges().replace("..", "").trim_prefix("/")
 			if _record_frames_leaf.is_empty():
 				_record_frames_leaf = "default"
-			_record_frames_dir = "user://realms/qa_frames_" + _record_frames_leaf
+			_record_frames_dir = "user://realms/" + BootLoader.active_realm_id + "/qa_frames_" + _record_frames_leaf
 			should_listen = true
 			_vision_bridge = true
 			_warmup_frames_left = 8
@@ -63,7 +63,7 @@ func _ready() -> void:
 			_record_frames_leaf = raw_dir.get_file().replace("..", "")
 			if _record_frames_leaf.is_empty():
 				_record_frames_leaf = "default"
-			_record_frames_dir = "user://realms/qa_frames_" + _record_frames_leaf
+			_record_frames_dir = "user://realms/" + BootLoader.active_realm_id + "/qa_frames_" + _record_frames_leaf
 			should_listen = true
 			_vision_bridge = true
 			_warmup_frames_left = 8
@@ -76,7 +76,7 @@ func _ready() -> void:
 					listen_port = parsed_port
 
 	if not _record_frames_leaf.is_empty():
-		DirAccess.make_dir_recursive_absolute("user://realms/qa_frames_" + _record_frames_leaf)
+		DirAccess.make_dir_recursive_absolute("user://realms/" + BootLoader.active_realm_id + "/qa_frames_" + _record_frames_leaf)
 
 	if not should_listen:
 		return
