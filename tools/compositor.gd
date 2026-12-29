@@ -858,9 +858,10 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 		if fog_col != null and env.volumetric_fog_enabled:
 			env.volumetric_fog_albedo = _parse_color(fog_col, Color(0.5, 0.2, 0.1, 1.0))
 
-		# Ensure crisp, readable lighting and ACES tonemapping so worlds never render pitch-dark
-		env.ambient_light_energy = maxf(env.ambient_light_energy, 0.55)
+		# Ensure crisp, balanced lighting and ACES tonemapping without blowing out sunlit terrain
+		env.ambient_light_energy = maxf(env.ambient_light_energy, 0.35)
 		env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		env.tonemap_exposure = minf(env.tonemap_exposure, 0.92)
 
 	var sun: DirectionalLight3D = root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
 	if sun == null:
@@ -871,7 +872,7 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 	if sun != null:
 		var sun_energy: Variant = palette.get("sun_energy", palette.get("sun_light_energy", null))
 		if sun_energy != null:
-			sun.light_energy = clampf(float(sun_energy), 1.4, 2.8)
+			sun.light_energy = clampf(float(sun_energy), 0.95, 2.0)
 
 		var sun_color: Variant = palette.get("sun_color", palette.get("sun_light_color", null))
 		if sun_color != null:
@@ -936,7 +937,7 @@ func _apply_lighting_tone(root: Node3D, tone: Dictionary) -> void:
 		env.adjustment_brightness = clampf(float(tone.get("brightness", 1.0)), 0.75, 1.35)
 		env.adjustment_contrast = clampf(float(tone.get("contrast", 1.06)), 0.8, 1.45)
 		env.adjustment_saturation = clampf(float(tone.get("saturation", 1.08)), 0.5, 1.6)
-		env.tonemap_exposure = clampf(float(tone.get("exposure", 1.05)), 0.7, 1.6)
+		env.tonemap_exposure = clampf(float(tone.get("exposure", 0.88)), 0.7, 1.45)
 		if tone.has("ambient_energy"):
 			env.ambient_light_energy = clampf(float(tone["ambient_energy"]), 0.25, 1.6)
 		if tone.has("ambient_color"):

@@ -111,8 +111,8 @@ func _resolve_player_and_sun() -> void:
 	var lights := sc.find_children("", "DirectionalLight3D", true, false)
 	if not lights.is_empty():
 		_sun_ref = lights[0] as DirectionalLight3D
-		if _sun_ref != null and _sun_ref.light_energy > 1.55:
-			_sun_ref.light_energy = 1.35
+		if _sun_ref != null and _sun_ref.light_energy > 1.35:
+			_sun_ref.light_energy = 1.20
 
 	var envs := sc.find_children("", "WorldEnvironment", true, false)
 	if not envs.is_empty():
@@ -361,7 +361,7 @@ func _build_voxel_chunk(cpos: Vector2i, with_collision: bool) -> Node3D:
 func _block_color(btype: int) -> Color:
 	match btype:
 		BLOCK_GRASS:
-			return surface_color.darkened(0.14)
+			return surface_color.darkened(0.20)
 		BLOCK_DIRT:
 			return Color(0.46, 0.31, 0.19)
 		BLOCK_STONE:
@@ -689,7 +689,7 @@ func _update_day_night(delta: float) -> void:
 	if _sun_ref != null and is_instance_valid(_sun_ref):
 		_sun_ref.rotation_degrees.x = sun_pitch
 		var twilight: float = clampf(1.0 - absf(phase_t - 0.5) * 2.2, 0.0, 1.0)
-		_sun_ref.light_energy = lerpf(1.30, 0.50, twilight)
+		_sun_ref.light_energy = lerpf(1.20, 0.45, twilight)
 		_sun_ref.light_color = Color(1.0, 0.92, 0.78).lerp(Color(0.45, 0.56, 0.92), twilight)
 	if _env_sky_mat != null:
 		var tw := clampf(1.0 - absf(phase_t - 0.5) * 2.2, 0.0, 1.0)

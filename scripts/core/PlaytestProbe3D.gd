@@ -295,7 +295,7 @@ func _emit_report_and_quit(sc: Node) -> void:
 	var player_motion_style: String = str(_player.get_meta("player_motion_style", "humanoid")) if _player != null else "humanoid"
 	var d_low: String = dialogue_first_line.to_lower()
 	var generic_markers: Array[String] = [
-		"be ready, danger awaits", "scout:", "prison break", "fire prison",
+		"be ready, danger awaits", "survive the realm", "scout:", "prison break", "fire prison",
 		"ancient seal", "master forester", "frontier pioneer", "circuit announcer",
 		"vault keeper", "field marshal", "mainframe ai"
 	]
@@ -304,18 +304,35 @@ func _emit_report_and_quit(sc: Node) -> void:
 		if d_low.contains(gm):
 			dialogue_is_generic = true
 			break
+	var avatar_file_low: String = player_avatar_glb.get_file().to_lower()
+	var static_prop_tokens: Array[String] = [
+		"altar", "shrine", "statue", "tower", "pillar", "monolith", "bench", "table",
+		"door", "gate", "arch", "wall", "tree", "crate", "chest", "lamp", "torch",
+		"fountain", "well", "building", "house", "temple"
+	]
+	var player_avatar_is_static_prop: bool = false
+	for tok in static_prop_tokens:
+		if avatar_file_low.contains(tok):
+			player_avatar_is_static_prop = true
+			break
 	var mode_pill_text: String = ""
+	var hud_voxel_hotbar_visible: bool = false
 	var ov_node: Node = sc.get_node_or_null("SceneReactiveOverlay")
 	if ov_node != null:
 		var mp_node: Node = ov_node.find_child("ModePillLabel", true, false)
 		if mp_node is Label:
 			mode_pill_text = (mp_node as Label).text
+		var vr_node: Node = ov_node.find_child("VoxelRow", true, false)
+		if vr_node is CanvasItem:
+			hud_voxel_hotbar_visible = (vr_node as CanvasItem).visible
 
 	var report := {
 		"frames_simulated": _frame,
 		"sim_duration_sec": snappedf(_sim_time, 0.01),
 		"has_bespoke_player_avatar": has_bespoke_avatar,
 		"player_avatar_glb": player_avatar_glb,
+		"player_avatar_is_static_prop": player_avatar_is_static_prop,
+		"hud_voxel_hotbar_visible": hud_voxel_hotbar_visible,
 		"player_motion_style": player_motion_style,
 		"camera_mode": str(sc.get_meta("camera_mode", "third_person")),
 		"combat_enabled": bool(sc.get_meta("combat_enabled", true)),

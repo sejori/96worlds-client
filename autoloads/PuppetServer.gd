@@ -19,6 +19,7 @@ var _is_listening: bool = false
 var _bound_port: int = LISTEN_PORT
 var _puppet_target: Node3D = null
 var _pending_peers: Array[StreamPeerTCP] = []
+var _peer_buffers: Dictionary = {} # peer.get_instance_id() -> PackedByteArray
 
 # Vision-QA synchronized step recording state
 var _vision_bridge: bool = false
@@ -137,24 +138,35 @@ func _process(_delta: float) -> void:
 	for peer in _pending_peers:
 		peer.poll()
 		var status := peer.get_status()
+		var pid := peer.get_instance_id()
 		if status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
+			_peer_buffers.erase(pid)
 			continue
 		var available := peer.get_available_bytes()
-		if available <= 0:
+		if available > 0:
+			var chunk_res: Array = peer.get_data(available)
+			if chunk_res.size() >= 2 and int(chunk_res[0]) == OK:
+				var buf: PackedByteArray = _peer_buffers.get(pid, PackedByteArray())
+				buf.append_array(chunk_res[1] as PackedByteArray)
+				_peer_buffers[pid] = buf
+		if not _peer_buffers.has(pid):
 			still_waiting.append(peer)
 			continue
-		var raw_request := peer.get_utf8_string(available)
-		# Wait until full HTTP Content-Length body arrives for POST requests
+		var raw_bytes: PackedByteArray = _peer_buffers[pid]
+		var raw_request := raw_bytes.get_string_from_utf8()
+		# Wait until full HTTP header terminator + Content-Length body bytes arrive across TCP splits
 		var header_end := raw_request.find("\r\n\r\n")
 		if header_end == -1:
 			still_waiting.append(peer)
 			continue
 		var headers_part := raw_request.substr(0, header_end)
-		var body_part := raw_request.substr(header_end + 4)
+		var header_byte_len := (headers_part + "\r\n\r\n").to_utf8_buffer().size()
 		var expected_len := _parse_content_length(headers_part)
-		if body_part.to_utf8_buffer().size() < expected_len:
+		if raw_bytes.size() < header_byte_len + expected_len:
 			still_waiting.append(peer)
 			continue
+		var body_part := raw_bytes.slice(header_byte_len, header_byte_len + expected_len).get_string_from_utf8()
+		_peer_buffers.erase(pid)
 
 		var lines := headers_part.split("\r\n")
 		var req_line := lines[0].split(" ") if not lines.is_empty() else PackedStringArray()
