@@ -59,6 +59,7 @@ func _ready() -> void:
 	_sync_scene_meta()
 	_resolve_player_and_sun()
 	_ensure_initial_chunks()
+	call_deferred("_sync_scene_meta")
 	_initialized_spawn = true
 
 func _setup_noise() -> void:
@@ -82,12 +83,12 @@ func _setup_noise() -> void:
 func _setup_materials() -> void:
 	_shared_voxel_mat = StandardMaterial3D.new()
 	_shared_voxel_mat.vertex_color_use_as_albedo = true
-	_shared_voxel_mat.roughness = 0.88
+	_shared_voxel_mat.roughness = 0.94
 	_shared_voxel_mat.metallic = 0.04
 
 	_shared_terrain_mat = StandardMaterial3D.new()
 	_shared_terrain_mat.vertex_color_use_as_albedo = true
-	_shared_terrain_mat.roughness = 0.84
+	_shared_terrain_mat.roughness = 0.90
 	_shared_terrain_mat.metallic = 0.05
 
 	_shared_water_mat = StandardMaterial3D.new()
@@ -110,6 +111,8 @@ func _resolve_player_and_sun() -> void:
 	var lights := sc.find_children("", "DirectionalLight3D", true, false)
 	if not lights.is_empty():
 		_sun_ref = lights[0] as DirectionalLight3D
+		if _sun_ref != null and _sun_ref.light_energy > 1.55:
+			_sun_ref.light_energy = 1.35
 
 	var envs := sc.find_children("", "WorldEnvironment", true, false)
 	if not envs.is_empty():
@@ -131,6 +134,9 @@ func _ensure_initial_chunks() -> void:
 func _physics_process(delta: float) -> void:
 	if _player_ref == null or not is_instance_valid(_player_ref):
 		_resolve_player_and_sun()
+
+	if get_tree().current_scene != null and not get_tree().current_scene.has_meta("chunks_generated_total"):
+		_sync_scene_meta()
 
 	var cur_chunk := _get_player_chunk()
 	if cur_chunk != _last_player_chunk or _active_chunks.is_empty():
@@ -355,7 +361,7 @@ func _build_voxel_chunk(cpos: Vector2i, with_collision: bool) -> Node3D:
 func _block_color(btype: int) -> Color:
 	match btype:
 		BLOCK_GRASS:
-			return surface_color
+			return surface_color.darkened(0.14)
 		BLOCK_DIRT:
 			return Color(0.46, 0.31, 0.19)
 		BLOCK_STONE:
@@ -397,7 +403,7 @@ func _mesh_voxel_data(data: Dictionary) -> ArrayMesh:
 
 		# +Y top
 		if not data.has(Vector3i(p.x, p.y + 1, p.z)):
-			_add_quad(st, Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3.UP, base_col.lightened(0.08))
+			_add_quad(st, Vector3(x, y + 1, z), Vector3(x + 1, y + 1, z), Vector3(x + 1, y + 1, z + 1), Vector3(x, y + 1, z + 1), Vector3.UP, base_col.lightened(0.03))
 		# -Y bottom
 		if not data.has(Vector3i(p.x, p.y - 1, p.z)):
 			_add_quad(st, Vector3(x, y, z + 1), Vector3(x + 1, y, z + 1), Vector3(x + 1, y, z), Vector3(x, y, z), Vector3.DOWN, base_col.darkened(0.32))
@@ -683,7 +689,7 @@ func _update_day_night(delta: float) -> void:
 	if _sun_ref != null and is_instance_valid(_sun_ref):
 		_sun_ref.rotation_degrees.x = sun_pitch
 		var twilight: float = clampf(1.0 - absf(phase_t - 0.5) * 2.2, 0.0, 1.0)
-		_sun_ref.light_energy = lerpf(2.0, 0.65, twilight)
+		_sun_ref.light_energy = lerpf(1.30, 0.50, twilight)
 		_sun_ref.light_color = Color(1.0, 0.92, 0.78).lerp(Color(0.45, 0.56, 0.92), twilight)
 	if _env_sky_mat != null:
 		var tw := clampf(1.0 - absf(phase_t - 0.5) * 2.2, 0.0, 1.0)

@@ -27,6 +27,9 @@ var _vehicle_speed: float = 0.0
 var _action_cooldown: float = 0.0
 var _deity_list: Array[String] = ["Zeus", "Athena", "Poseidon"]
 var _deity_idx: int = 0
+var _avatar_visual_node: Node3D = null
+var _avatar_base_y: float = 0.0
+var _walk_phase: float = 0.0
 
 # Programmatic Vision-QA / Puppet controls
 var _puppet_active: bool = false
@@ -45,6 +48,7 @@ func _ready() -> void:
 		puppet.call("register_puppet_character", self)
 	_ensure_collision_and_visuals()
 	_sync_scene_config()
+	_ensure_visible_hero_mesh()
 	_ensure_rig_camera()
 
 func _sync_scene_config() -> void:
@@ -89,7 +93,7 @@ func _ensure_collision_and_visuals() -> void:
 		col.shape = cap
 		col.position = Vector3(0.0, 0.9, 0.0)
 		add_child(col)
-	if find_children("", "MeshInstance3D", true, false).is_empty():
+	if find_children("", "MeshInstance3D", true, false).is_empty() and not has_meta("player_avatar_glb") and get_node_or_null("PlayerAvatarMesh") == null:
 		var mesh_inst := MeshInstance3D.new()
 		mesh_inst.name = "PlayerMesh"
 		var box_m := BoxMesh.new()
@@ -100,6 +104,79 @@ func _ensure_collision_and_visuals() -> void:
 		mesh_inst.mesh = box_m
 		mesh_inst.position = Vector3(0.0, 0.85, 0.0)
 		add_child(mesh_inst)
+
+func _ensure_visible_hero_mesh() -> void:
+	# Always hide any bare primitive CapsuleMesh inherited from hero_humanoid.tscn
+	var existing_meshes := find_children("", "MeshInstance3D", true, false)
+	for m in existing_meshes:
+		if m is MeshInstance3D:
+			var mi := m as MeshInstance3D
+			if mi.mesh is CapsuleMesh:
+				mi.visible = false
+
+	var bespoke_avatar := get_node_or_null("PlayerAvatarMesh") as Node3D
+	if bespoke_avatar == null and has_meta("player_avatar_glb"):
+		var glb_check := str(get_meta("player_avatar_glb", "")).strip_edges()
+		if not glb_check.is_empty():
+			bespoke_avatar = Node3D.new()
+			bespoke_avatar.name = "PlayerAvatarMesh"
+			add_child(bespoke_avatar)
+
+	if bespoke_avatar != null:
+		_normalize_bespoke_avatar_scale(bespoke_avatar)
+		_avatar_visual_node = bespoke_avatar
+		_avatar_base_y = bespoke_avatar.position.y
+		if _camera_mode == "first_person":
+			bespoke_avatar.visible = false
+		return
+
+	if _camera_mode == "first_person":
+		var av := get_node_or_null("PlayerAvatarMesh") as Node3D
+		if av != null:
+			av.visible = false
+
+func _normalize_bespoke_avatar_scale(avatar: Node3D) -> void:
+	if avatar == null:
+		return
+	var meshes := avatar.find_children("", "MeshInstance3D", true, false)
+	# Runtime fallback: if a .tscn saved an empty PlayerAvatarMesh shell, load its GLB directly.
+	if meshes.is_empty() and has_meta("player_avatar_glb"):
+		var glb_path := str(get_meta("player_avatar_glb", "")).strip_edges()
+		if not glb_path.is_empty() and (glb_path.ends_with(".glb") or glb_path.ends_with(".gltf")):
+			var abs_glb := ProjectSettings.globalize_path(glb_path)
+			var target_path := abs_glb if FileAccess.file_exists(abs_glb) else glb_path
+			if FileAccess.file_exists(target_path):
+				var gltf_doc := GLTFDocument.new()
+				var gltf_state := GLTFState.new()
+				if gltf_doc.append_from_file(target_path, gltf_state) == OK:
+					var loaded_scene := gltf_doc.generate_scene(gltf_state) as Node3D
+					if loaded_scene != null:
+						avatar.add_child(loaded_scene)
+						meshes = avatar.find_children("", "MeshInstance3D", true, false)
+	if meshes.is_empty():
+		return
+	var has_bounds := false
+	var combined_min := Vector3(999999.0, 999999.0, 999999.0)
+	var combined_max := Vector3(-999999.0, -999999.0, -999999.0)
+	var avatar_inv := avatar.global_transform.affine_inverse() if avatar.is_inside_tree() else Transform3D.IDENTITY
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh != null:
+			var local_xf := (avatar_inv * mi.global_transform) if (avatar.is_inside_tree() and mi.is_inside_tree()) else mi.transform
+			var aabb := local_xf * mi.mesh.get_aabb()
+			combined_min = Vector3(minf(combined_min.x, aabb.position.x), minf(combined_min.y, aabb.position.y), minf(combined_min.z, aabb.position.z))
+			combined_max = Vector3(maxf(combined_max.x, aabb.end.x), maxf(combined_max.y, aabb.end.y), maxf(combined_max.z, aabb.end.z))
+			has_bounds = true
+	if not has_bounds:
+		return
+	var extent := (combined_max - combined_min) * avatar.scale
+	var max_extent := maxf(extent.x, maxf(extent.y, extent.z))
+	var motion_style := str(get_meta("player_motion_style", "humanoid")).strip_edges().to_lower()
+	var target_extent := 2.4 if (motion_style == "vehicle" or motion_style == "hover") else 1.85
+	if max_extent > 0.01 and max_extent < 1.0:
+		var boost := clampf(target_extent / max_extent, 1.0, 8.0)
+		avatar.scale *= boost
+		avatar.position.y = -(combined_min.y * avatar.scale.y)
 
 func _ensure_rig_camera() -> void:
 	if _rig_cam != null and is_instance_valid(_rig_cam):
@@ -158,9 +235,9 @@ func _physics_process(delta: float) -> void:
 
 	# Apply puppet mouse look smoothly per physics frame
 	if _puppet_active and (absf(_puppet_mouse_dx) > 0.01 or absf(_puppet_mouse_dy) > 0.01):
-		_cam_yaw -= _puppet_mouse_dx * 0.003
+		_cam_yaw -= _puppet_mouse_dx * 0.015
 		if _camera_mode == "first_person":
-			_cam_pitch = clampf(_cam_pitch - _puppet_mouse_dy * 0.0025, -0.9, 0.8)
+			_cam_pitch = clampf(_cam_pitch - _puppet_mouse_dy * 0.008, -0.9, 0.8)
 		rotation.y = _cam_yaw
 
 	var fwd_in := (1.0 if _key_down("W", "move_forward") else 0.0) - (1.0 if _key_down("S", "move_back") else 0.0)
@@ -212,6 +289,16 @@ func _physics_process(delta: float) -> void:
 			velocity.y = JUMP_VELOCITY
 
 	move_and_slide()
+
+	# Subtle walk stride bob on bespoke avatar when moving in non-vehicle/non-FPS modes
+	if _avatar_visual_node != null and is_instance_valid(_avatar_visual_node) and _camera_mode != "vehicle_chase" and _camera_mode != "first_person":
+		var hspeed := Vector2(velocity.x, velocity.z).length()
+		if hspeed > 0.5 and is_on_floor():
+			_walk_phase += delta * clampf(hspeed * 1.4, 5.0, 14.0)
+			_avatar_visual_node.position.y = _avatar_base_y + absf(sin(_walk_phase)) * 0.08
+		else:
+			_walk_phase = 0.0
+			_avatar_visual_node.position.y = lerpf(_avatar_visual_node.position.y, _avatar_base_y, minf(1.0, delta * 10.0))
 
 	# Respect unbounded procedural streaming vs explicit world extent (no hardcoded [-22, 22]!)
 	var sc := get_tree().current_scene
