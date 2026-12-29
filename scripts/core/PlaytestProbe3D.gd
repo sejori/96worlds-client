@@ -290,7 +290,14 @@ func _emit_report_and_quit(sc: Node) -> void:
 	if _boss_hp_start > 0.0 and _boss_hp_end >= 0.0:
 		boss_dmg_dealt = maxf(0.0, _boss_hp_start - _boss_hp_end)
 
-	var has_bespoke_avatar: bool = _player != null and (_player.has_meta("player_avatar_glb") or _player.get_node_or_null("PlayerAvatarMesh") != null)
+	var avatar_node: Node = _player.get_node_or_null("PlayerAvatarMesh") if _player != null else null
+	var avatar_mesh_count: int = 0
+	if avatar_node != null:
+		for m in avatar_node.find_children("", "MeshInstance3D", true, false):
+			var mi := m as MeshInstance3D
+			if mi.visible and mi.mesh != null:
+				avatar_mesh_count += 1
+	var has_bespoke_avatar: bool = _player != null and (avatar_mesh_count > 0) and (_player.has_meta("player_avatar_glb") or avatar_node != null)
 	var player_avatar_glb: String = str(_player.get_meta("player_avatar_glb", "")) if _player != null else ""
 	var player_motion_style: String = str(_player.get_meta("player_motion_style", "humanoid")) if _player != null else "humanoid"
 	var d_low: String = dialogue_first_line.to_lower()

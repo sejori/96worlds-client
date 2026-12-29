@@ -1062,7 +1062,10 @@ func _set_owner_for_dynamic_children(node: Node, scene_owner: Node) -> void:
 	for child in node.get_children():
 		if child.owner == null or child.owner == scene_owner:
 			child.owner = scene_owner
-			_set_owner_for_dynamic_children(child, scene_owner)
+			if child.scene_file_path == "":
+				_set_owner_recursive(child, scene_owner)
+			else:
+				_set_owner_for_dynamic_children(child, scene_owner)
 
 
 func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
@@ -1094,6 +1097,11 @@ func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
 	if avatar == null:
 		return
 
+	# Ensure PackedScene.pack() always serializes all generated GLTF descendant meshes
+	avatar.scene_file_path = ""
+	for desc in avatar.find_children("*", "", true, false):
+		desc.owner = null
+
 	# Remove any old bespoke avatar or bare CapsuleMesh primitives
 	var old_avatar := player.get_node_or_null("PlayerAvatarMesh")
 	if old_avatar != null:
@@ -1122,14 +1130,26 @@ func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
 			(m as MeshInstance3D).material_override = mat
 
 	# Ground bottom of avatar mesh flush to y=0.0 relative to PlayerCharacter
-	var min_y := 999999.0
+	# and auto-normalize microscopic sculpted models (max extent < 1.0m) for camera readability.
+	var has_bounds := false
+	var combined_min := Vector3(999999.0, 999999.0, 999999.0)
+	var combined_max := Vector3(-999999.0, -999999.0, -999999.0)
 	for m in avatar.find_children("", "MeshInstance3D", true, false):
 		var mi := m as MeshInstance3D
 		if mi.mesh != null:
 			var aabb := mi.transform * mi.mesh.get_aabb()
-			min_y = minf(min_y, aabb.position.y * avatar.scale.y)
-	if min_y < 999990.0:
-		avatar.position.y = -min_y
+			combined_min = Vector3(minf(combined_min.x, aabb.position.x), minf(combined_min.y, aabb.position.y), minf(combined_min.z, aabb.position.z))
+			combined_max = Vector3(maxf(combined_max.x, aabb.end.x), maxf(combined_max.y, aabb.end.y), maxf(combined_max.z, aabb.end.z))
+			has_bounds = true
+	if has_bounds:
+		var extent := (combined_max - combined_min) * avatar.scale
+		var max_extent := maxf(extent.x, maxf(extent.y, extent.z))
+		var target_extent := 2.4 if (motion_style == "vehicle" or motion_style == "hover") else 1.85
+		if max_extent > 0.01 and max_extent < 1.0:
+			var boost := clampf(target_extent / max_extent, 1.0, 8.0)
+			avatar.scale *= boost
+			print("[Compositor] Auto-scaled compact player_avatar (%.2fm -> %.2fm, factor=%.2fx)" % [max_extent, max_extent * boost, boost])
+		avatar.position.y = -(combined_min.y * avatar.scale.y)
 
 	player.add_child(avatar)
 	player.set_meta("player_avatar_glb", glb_path)

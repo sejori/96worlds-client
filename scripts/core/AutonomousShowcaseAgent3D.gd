@@ -174,6 +174,7 @@ func _ensure_visible_hero_mesh() -> void:
 
 	var bespoke_avatar := protagonist.get_node_or_null("PlayerAvatarMesh") as Node3D
 	if bespoke_avatar != null:
+		_normalize_bespoke_avatar_scale(bespoke_avatar)
 		_avatar_visual_node = bespoke_avatar
 		_avatar_base_y = bespoke_avatar.position.y
 		return
@@ -316,6 +317,49 @@ func _ensure_visible_hero_mesh() -> void:
 	_hero_right_arm.add_child(blade)
 
 	protagonist.add_child(avatar_root)
+
+func _normalize_bespoke_avatar_scale(avatar: Node3D) -> void:
+	if avatar == null or protagonist == null:
+		return
+	var meshes := avatar.find_children("", "MeshInstance3D", true, false)
+	# Runtime fallback: if a pre-fix .tscn saved an empty PlayerAvatarMesh shell, load its GLB directly.
+	if meshes.is_empty() and protagonist.has_meta("player_avatar_glb"):
+		var glb_path := str(protagonist.get_meta("player_avatar_glb", "")).strip_edges()
+		if not glb_path.is_empty() and (glb_path.ends_with(".glb") or glb_path.ends_with(".gltf")):
+			var abs_glb := ProjectSettings.globalize_path(glb_path)
+			var target_path := abs_glb if FileAccess.file_exists(abs_glb) else glb_path
+			if FileAccess.file_exists(target_path):
+				var gltf_doc := GLTFDocument.new()
+				var gltf_state := GLTFState.new()
+				if gltf_doc.append_from_file(target_path, gltf_state) == OK:
+					var loaded_scene := gltf_doc.generate_scene(gltf_state) as Node3D
+					if loaded_scene != null:
+						avatar.add_child(loaded_scene)
+						meshes = avatar.find_children("", "MeshInstance3D", true, false)
+	if meshes.is_empty():
+		return
+	var has_bounds := false
+	var combined_min := Vector3(999999.0, 999999.0, 999999.0)
+	var combined_max := Vector3(-999999.0, -999999.0, -999999.0)
+	var avatar_inv := avatar.global_transform.affine_inverse() if avatar.is_inside_tree() else Transform3D.IDENTITY
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi.mesh != null:
+			var local_xf := (avatar_inv * mi.global_transform) if (avatar.is_inside_tree() and mi.is_inside_tree()) else mi.transform
+			var aabb := local_xf * mi.mesh.get_aabb()
+			combined_min = Vector3(minf(combined_min.x, aabb.position.x), minf(combined_min.y, aabb.position.y), minf(combined_min.z, aabb.position.z))
+			combined_max = Vector3(maxf(combined_max.x, aabb.end.x), maxf(combined_max.y, aabb.end.y), maxf(combined_max.z, aabb.end.z))
+			has_bounds = true
+	if not has_bounds:
+		return
+	var extent := (combined_max - combined_min) * avatar.scale
+	var max_extent := maxf(extent.x, maxf(extent.y, extent.z))
+	var motion_style := str(protagonist.get_meta("player_motion_style", "humanoid")).strip_edges().to_lower()
+	var target_extent := 2.4 if (motion_style == "vehicle" or motion_style == "hover") else 1.85
+	if max_extent > 0.01 and max_extent < 1.0:
+		var boost := clampf(target_extent / max_extent, 1.0, 8.0)
+		avatar.scale *= boost
+		avatar.position.y = -(combined_min.y * avatar.scale.y)
 
 # -----------------------------------------------------------------------------
 # Utility AI Process Loop
