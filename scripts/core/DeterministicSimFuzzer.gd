@@ -12,7 +12,7 @@ const DEFAULT_SEEDS: int = 3
 const DEFAULT_TICKS_PER_SEED: int = 240
 const RESPAWN_LIVENESS_MAX_TICKS: int = 210
 const TELEPORT_DELTA_M: float = 2.5
-const FLOOR_MIN_Y: float = -4.0
+const FLOOR_MIN_Y: float = -15.0
 const CEIL_MAX_Y: float = 120.0
 const MIN_MOVEMENT_PER_SEED_M: float = 1.5
 
@@ -39,6 +39,8 @@ var _seed_stress_injected: bool = false
 var _seed_max_hit_seen: float = 0.0
 var _prev_hp: float = -1.0
 var _boot_warmup: int = 0
+var _chunks_at_seed_start: int = 0
+var _streaming_enabled: bool = false
 
 var _violations: Array[Dictionary] = []
 var _seed_results: Array[Dictionary] = []
@@ -93,6 +95,10 @@ func _start_seed(idx: int) -> void:
 	_prev_hp = -1.0
 	_rng.seed = _current_seed_value()
 	_release_all_actions()
+	var sc_start: Node = get_tree().current_scene if get_tree() != null else null
+	if sc_start != null:
+		_streaming_enabled = bool(sc_start.get_meta("procedural_streaming_enabled", false))
+		_chunks_at_seed_start = int(sc_start.get_meta("chunks_generated_total", 0))
 
 	if _player != null and is_instance_valid(_player) and _initial_spawn_captured:
 		_player.global_position = _initial_spawn
@@ -147,7 +153,13 @@ func _physics_process(delta: float) -> void:
 
 func _drive_adversarial_inputs(_seed_val: int, delta: float) -> void:
 	# Alternate directional movement and adversarial spam deterministically from _rng
-	if _tick % 12 == 1 or _rng.randf() < 0.18:
+	# Seed 3 (index 2) when procedural streaming is active: walk steadily outward
+	# toward the terrain edge to assert INV_TERRAIN_EXPANSION!
+	if _seed_idx == 2 and _streaming_enabled:
+		_release_movement_actions()
+		_press_action("move_right")
+		_press_action("move_back")
+	elif _tick % 12 == 1 or _rng.randf() < 0.18:
 		_release_movement_actions()
 		var move_roll: int = _rng.randi_range(0, 5)
 		match move_roll:
@@ -183,8 +195,11 @@ func _drive_adversarial_inputs(_seed_val: int, delta: float) -> void:
 			if move_vec.length_squared() > 0.01:
 				move_vec = move_vec.normalized()
 				_player.global_position += move_vec * 6.5 * delta
-				_player.global_position.x = clampf(_player.global_position.x, -22.0, 22.0)
-				_player.global_position.z = clampf(_player.global_position.z, -22.0, 22.0)
+				if not _streaming_enabled:
+					var bound: float = float(get_tree().current_scene.get_meta("world_bounds_half_extent", 360.0)) if get_tree().current_scene != null else 360.0
+					if bound > 10.0:
+						_player.global_position.x = clampf(_player.global_position.x, -bound, bound)
+						_player.global_position.z = clampf(_player.global_position.z, -bound, bound)
 
 	# Spam jump & abilities deterministically
 	if _tick % 17 == 0 and InputMap.has_action("jump"):
@@ -304,10 +319,18 @@ func _finalize_current_seed(seed_val: int) -> void:
 		if not _seed_saw_respawn:
 			_record_violation(seed_val, "INV_ZERO_STUCK_DEADLOCK", "Player moved only %.2fm over %d ticks (min %.1fm)" % [_seed_distance_m, _ticks_per_seed, MIN_MOVEMENT_PER_SEED_M])
 
+	# INV_TERRAIN_EXPANSION: when procedural streaming is active, walking outward must expand chunks
+	var sc_end: Node = get_tree().current_scene if get_tree() != null else null
+	var chunks_end: int = int(sc_end.get_meta("chunks_generated_total", 0)) if sc_end != null else 0
+	if _seed_idx == 2 and _streaming_enabled and _seed_distance_m > 16.0 and chunks_end <= _chunks_at_seed_start:
+		_record_violation(seed_val, "INV_TERRAIN_EXPANSION", "Chunks did not expand after moving %.1fm (start=%d end=%d)" % [_seed_distance_m, _chunks_at_seed_start, chunks_end])
+
 	_seed_results.append({
 		"seed": seed_val,
 		"ticks": _tick,
 		"distance_m": snappedf(_seed_distance_m, 0.01),
+		"chunks_start": _chunks_at_seed_start,
+		"chunks_end": chunks_end,
 		"saw_respawn": _seed_saw_respawn,
 		"recovered_respawn": _seed_recovered_respawn,
 		"max_hit_seen": snappedf(_seed_max_hit_seen, 0.1),

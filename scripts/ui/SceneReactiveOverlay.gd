@@ -26,6 +26,12 @@ var _loop_score_label: String = "SCORE"
 var _loop_resource_label: String = "RESOURCES"
 var _loop_action_verb: String = "Interact"
 var _had_boss_at_start: bool = false
+var _show_combat_vitals: bool = true
+var _show_boss_bar: bool = true
+var _hud_panel_bg: Color = Color(0.08, 0.10, 0.15, 0.90)
+var _hud_border_col: Color = Color(0.30, 0.40, 0.55, 0.75)
+var _hud_accent_col: Color = Color(0.28, 0.68, 1.0, 1.0)
+var _hud_text_col: Color = Color(0.95, 0.97, 1.0, 1.0)
 
 # Menu / Game Loop Panels
 var _title_overlay: Control = null
@@ -138,8 +144,8 @@ func _build_top_header() -> void:
 	_top_header_panel.custom_minimum_size = Vector2(380, 54)
 
 	var header_style := _create_panel_style(
-		Color(0.08, 0.10, 0.15, 0.90),
-		Color(0.30, 0.40, 0.55, 0.75),
+		_hud_panel_bg,
+		_hud_border_col,
 		8,
 		1
 	)
@@ -187,8 +193,8 @@ func _build_top_header() -> void:
 	_mode_pill_container.name = "ModePillContainer"
 	_mode_pill_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pill_style := _create_panel_style(
-		Color(0.06, 0.12, 0.20, 0.92),
-		Color(0.20, 0.65, 0.95, 0.75),
+		_hud_panel_bg.darkened(0.15),
+		_hud_accent_col,
 		16,
 		1
 	)
@@ -219,8 +225,8 @@ func _build_telemetry_panel() -> void:
 	_telemetry_panel.custom_minimum_size = Vector2(280, 0)
 
 	var panel_style := _create_panel_style(
-		Color(0.06, 0.08, 0.12, 0.90),
-		Color(0.25, 0.35, 0.50, 0.70),
+		_hud_panel_bg,
+		_hud_border_col,
 		8,
 		1
 	)
@@ -562,6 +568,9 @@ func _update_keycap_overlay() -> void:
 					if demo_keys[k]:
 						active[k] = true
 			caption = str((state as Dictionary).get("caption", ""))
+			var thought := str((state as Dictionary).get("qa_thought", "")).strip_edges()
+			if not thought.is_empty():
+				caption = "%s\nQA: %s" % [caption, thought.substr(0, 62)]
 
 	if Input.is_key_pressed(KEY_W): active["W"] = true
 	if Input.is_key_pressed(KEY_A): active["A"] = true
@@ -628,14 +637,18 @@ func _process(delta: float) -> void:
 
 func _detect_showcase_mode() -> bool:
 	for a in OS.get_cmdline_args():
-		if a == "--showcase-demo" or a == "--write-movie":
+		if a == "--showcase-demo" or a == "--write-movie" or a == "--vision-qa-bridge":
 			return true
 	for a in OS.get_cmdline_user_args():
-		if a == "--showcase-demo":
+		if a == "--showcase-demo" or a == "--vision-qa-bridge":
 			return true
 	return false
 
 func _load_game_loop_config() -> void:
+	var sc := get_tree().current_scene
+	if sc != null and sc.has_meta("combat_enabled") and not bool(sc.get_meta("combat_enabled")):
+		_show_combat_vitals = false
+		_show_boss_bar = false
 	if not FileAccess.file_exists(GAME_LOOP_CONFIG_PATH):
 		return
 	var f := FileAccess.open(GAME_LOOP_CONFIG_PATH, FileAccess.READ)
@@ -647,6 +660,21 @@ func _load_game_loop_config() -> void:
 		var d := parsed as Dictionary
 		_loop_target_score = int(d.get("target_score", 0))
 		_loop_tagline = str(d.get("tagline", "")).strip_edges()
+		if d.has("show_combat_vitals"):
+			_show_combat_vitals = bool(d["show_combat_vitals"])
+		if d.has("show_boss_bar"):
+			_show_boss_bar = bool(d["show_boss_bar"])
+		if d.has("hud_theme") and d["hud_theme"] is Dictionary:
+			var ht := d["hud_theme"] as Dictionary
+			if ht.has("panel_bg_hex"):
+				_hud_panel_bg = Color.from_string(str(ht["panel_bg_hex"]), _hud_panel_bg)
+				_hud_panel_bg.a = 0.88
+			if ht.has("border_hex"):
+				_hud_border_col = Color.from_string(str(ht["border_hex"]), _hud_border_col)
+			if ht.has("accent_hex"):
+				_hud_accent_col = Color.from_string(str(ht["accent_hex"]), _hud_accent_col)
+			if ht.has("text_hex"):
+				_hud_text_col = Color.from_string(str(ht["text_hex"]), _hud_text_col)
 		var cfg_title := str(d.get("title", "")).strip_edges()
 		if not cfg_title.is_empty():
 			_gdd_zone_title = cfg_title
@@ -948,7 +976,7 @@ func _update_camera_trauma(delta: float) -> void:
 # 1. Top Header Update
 # -----------------------------------------------------------------------------
 func _update_header() -> void:
-	var boss: Node = _find_boss_node()
+	var boss: Node = _find_boss_node() if _show_boss_bar else null
 	if boss != null and is_instance_valid(boss):
 		_boss_container.visible = true
 		_mode_pill_container.visible = false
@@ -1051,9 +1079,43 @@ func _update_telemetry() -> void:
 		elif player.get("max_health") != null:
 			p_max_hp = float(player.get("max_health"))
 
+	_player_hp_bar.visible = _show_combat_vitals
+	_player_hp_label.visible = _show_combat_vitals
 	_player_hp_bar.max_value = p_max_hp
 	_player_hp_bar.value = p_cur_hp
 	_player_hp_label.text = "%d / %d HP" % [int(p_cur_hp), int(p_max_hp)]
+
+	# Genre-authentic live metrics from player/scene metadata
+	if player != null and is_instance_valid(player):
+		var clues := int(player.get_meta("clues_found", 0))
+		var b_mined := int(player.get_meta("blocks_mined", 0))
+		var b_placed := int(player.get_meta("blocks_placed", 0))
+		var p_placed := int(player.get_meta("pieces_placed", 0))
+		var s_built := int(player.get_meta("structures_built", 0))
+		var spd := float(player.get_meta("speed_kmh", 0.0))
+		var deity := str(player.get_meta("deity_allegiance", ""))
+		var chunks_tot := int(sc.get_meta("chunks_generated_total", 0)) if sc != null else 0
+		var day_ph := str(sc.get_meta("day_phase", "")) if sc != null else ""
+		var stat_parts: Array[String] = []
+		if chunks_tot > 0:
+			stat_parts.append("CHUNKS: %d" % chunks_tot)
+		if not day_ph.is_empty():
+			stat_parts.append(day_ph)
+		if b_mined > 0 or b_placed > 0:
+			stat_parts.append("MINED:%d BUILT:%d" % [b_mined, b_placed])
+		if clues > 0:
+			stat_parts.append("CLUES: %d" % clues)
+		if p_placed > 0:
+			stat_parts.append("TRACKS: %d" % p_placed)
+		if spd > 0.5:
+			stat_parts.append("%.0f KM/H" % spd)
+		if s_built > 0:
+			stat_parts.append("BUILT: %d" % s_built)
+		if not deity.is_empty() and str(sc.get_meta("camera_mode", "")) == "rts_overhead":
+			stat_parts.append("DEITY: %s" % deity.to_upper())
+		if not stat_parts.is_empty():
+			_voxel_row.visible = true
+			_voxel_row.text = " · ".join(stat_parts)
 
 	# 1. Collectible / Impulse Pad
 	var coll_nodes := get_tree().get_nodes_in_group("collectible")

@@ -70,9 +70,20 @@ func compose_from_manifest(spec: Dictionary) -> int:
 		scene_root = _build_default_substrate()
 		print("[Compositor] Built default 5-invariant substrate.")
 
-	# Apply palette / environment settings if provided
+	# Apply palette / lighting_tone / environment settings if provided
 	if spec.has("palette") and spec["palette"] is Dictionary:
 		_apply_palette(scene_root, spec["palette"])
+	if spec.has("lighting_tone") and spec["lighting_tone"] is Dictionary:
+		_apply_lighting_tone(scene_root, spec["lighting_tone"] as Dictionary)
+
+	# Combat gating (false for racing, murder-mystery, pure exploration)
+	scene_root.set_meta("combat_enabled", bool(spec.get("combat_enabled", true)))
+
+	# Bespoke Camera Rig configuration
+	if spec.has("camera") and spec["camera"] is Dictionary:
+		_apply_camera_config(scene_root, spec["camera"] as Dictionary)
+	elif not scene_root.has_meta("camera_mode"):
+		scene_root.set_meta("camera_mode", "third_person")
 
 	# Ensure Entities container node exists
 	var entities_root: Node3D = scene_root.get_node_or_null("Entities") as Node3D
@@ -341,26 +352,43 @@ func _apply_substrate(scene_root: Node3D, substrate: Dictionary) -> void:
 	var substrate_group := _get_or_create_subgroup(entities_root, "Substrate")
 
 	match sub_type:
-		"flat_arena":
+		"flat_arena", "flat_expanse":
 			_apply_flat_arena_substrate(scene_root, substrate_group, substrate)
-		"voxel_terraced":
-			_apply_voxel_terraced_substrate(scene_root, substrate_group, substrate)
+		"indoor_room":
+			var indoor_sub := substrate.duplicate()
+			indoor_sub["indoor"] = true
+			_apply_flat_arena_substrate(scene_root, substrate_group, indoor_sub)
+			_build_indoor_room_walls(scene_root, substrate_group, indoor_sub)
+		"voxel_terraced", "voxel_streaming":
+			var stream_sub := substrate.duplicate()
+			stream_sub["stream_kind"] = "voxel_streaming"
+			_apply_streaming_substrate(scene_root, substrate_group, stream_sub)
+		"heightmap_streaming":
+			var hm_sub := substrate.duplicate()
+			hm_sub["stream_kind"] = "heightmap_streaming"
+			_apply_streaming_substrate(scene_root, substrate_group, hm_sub)
+		"tile_world_streaming":
+			var tw_sub := substrate.duplicate()
+			tw_sub["stream_kind"] = "tile_world_streaming"
+			_apply_streaming_substrate(scene_root, substrate_group, tw_sub)
 		"hex_grid":
 			_apply_hex_grid_substrate(scene_root, substrate_group, substrate)
 		"scattered_grove":
 			_apply_scattered_grove_substrate(scene_root, substrate_group, substrate)
 		_:
-			push_warning("[Compositor] Unknown substrate type: '%s'. Defaulting to flat_arena." % sub_type)
+			push_warning("[Compositor] Unknown substrate type: '%s'. Defaulting to flat_expanse." % sub_type)
 			_apply_flat_arena_substrate(scene_root, substrate_group, substrate)
 
 func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
 	var is_indoor: bool = bool(substrate.get("indoor", false))
 	var floor_pattern: String = str(substrate.get("floor_pattern", "terrain"))
-	var floor_size: float = float(substrate.get("size", 80.0 if is_indoor else 260.0))
+	var floor_size: float = float(substrate.get("size", 96.0 if is_indoor else 400.0))
 	if not is_indoor:
-		floor_size = maxf(floor_size, 260.0)
+		floor_size = maxf(floor_size, 320.0)
 	else:
-		floor_size = maxf(floor_size, 48.0)
+		floor_size = maxf(floor_size, 64.0)
+	scene_root.set_meta("world_bounds_half_extent", floor_size * 0.47)
+	scene_root.set_meta("procedural_streaming_enabled", false)
 
 	var base_col := Color(0.22, 0.25, 0.28, 1.0)
 	if substrate.has("floor_color") or substrate.has("floor_albedo"):
@@ -395,6 +423,11 @@ func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, su
 	else:
 		scene_root.set_meta("indoor_setting", false)
 		_build_horizon_vista(substrate_group, base_col)
+
+	if bool(substrate.get("procedural_streaming", false)):
+		var stream_cfg := substrate.duplicate()
+		stream_cfg["stream_kind"] = str(substrate.get("stream_kind", "heightmap_streaming"))
+		_attach_procedural_streamer(scene_root, substrate_group, stream_cfg)
 
 	# Optional glowing liquid / lava sub-plane
 	if substrate.has("liquid_color") or substrate.has("liquid_level"):
@@ -875,6 +908,176 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 		var floor_mat := _build_procedural_ground_material(floor_col, 0.14, 0.84, "terrain")
 		ground_mesh_node.material_override = floor_mat
 
+func _apply_camera_config(scene_root: Node3D, cam_cfg: Dictionary) -> void:
+	var mode := str(cam_cfg.get("mode", "third_person")).strip_edges().to_lower()
+	var dist := float(cam_cfg.get("distance", 6.5 if mode == "vehicle_chase" else (18.0 if mode == "isometric_rpg" else (28.0 if mode == "rts_overhead" else 9.0))))
+	var height := float(cam_cfg.get("height", 2.8 if mode == "vehicle_chase" else (15.0 if mode == "isometric_rpg" else (24.0 if mode == "rts_overhead" else 4.2))))
+	var fov := float(cam_cfg.get("fov", 72.0 if mode == "first_person" else (68.0 if mode == "vehicle_chase" else (46.0 if mode == "isometric_rpg" or mode == "rts_overhead" else 58.0))))
+	var pitch_deg := float(cam_cfg.get("pitch_deg", -40.0 if mode == "isometric_rpg" else (-52.0 if mode == "rts_overhead" else -16.0)))
+	scene_root.set_meta("camera_mode", mode)
+	scene_root.set_meta("camera_distance", dist)
+	scene_root.set_meta("camera_height", height)
+	scene_root.set_meta("camera_fov", clampf(fov, 35.0, 95.0))
+	scene_root.set_meta("camera_pitch_deg", pitch_deg)
+
+	var vcam := scene_root.find_child("VirtualFollowCamera", true, false)
+	if vcam != null and "distance" in vcam:
+		vcam.set("distance", dist)
+
+func _apply_lighting_tone(root: Node3D, tone: Dictionary) -> void:
+	var env_node := root.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if env_node == null:
+		var envs := root.find_children("", "WorldEnvironment", true, false)
+		if not envs.is_empty():
+			env_node = envs[0] as WorldEnvironment
+	if env_node != null and env_node.environment != null:
+		var env := env_node.environment
+		env.adjustment_enabled = true
+		env.adjustment_brightness = clampf(float(tone.get("brightness", 1.0)), 0.75, 1.35)
+		env.adjustment_contrast = clampf(float(tone.get("contrast", 1.06)), 0.8, 1.45)
+		env.adjustment_saturation = clampf(float(tone.get("saturation", 1.08)), 0.5, 1.6)
+		env.tonemap_exposure = clampf(float(tone.get("exposure", 1.05)), 0.7, 1.6)
+		if tone.has("ambient_energy"):
+			env.ambient_light_energy = clampf(float(tone["ambient_energy"]), 0.25, 1.6)
+		if tone.has("ambient_color"):
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+			env.ambient_light_color = _parse_color(tone["ambient_color"], Color(0.55, 0.62, 0.72))
+		var sky_mode := str(tone.get("sky_mode", "procedural_sky")).to_lower()
+		if sky_mode == "starfield_space":
+			env.background_mode = Environment.BG_COLOR
+			env.background_color = _parse_color(tone.get("space_bg_hex", "#040814"), Color(0.02, 0.03, 0.08))
+		elif sky_mode == "indoor_ceiling":
+			env.background_mode = Environment.BG_COLOR
+			env.background_color = _parse_color(tone.get("ceiling_color", "#2b2a2d"), Color(0.17, 0.17, 0.18))
+
+	var sun := root.get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun == null:
+		var lights := root.find_children("", "DirectionalLight3D", true, false)
+		if not lights.is_empty():
+			sun = lights[0] as DirectionalLight3D
+	if sun != null:
+		if tone.has("sun_pitch_deg"):
+			sun.rotation_degrees.x = float(tone["sun_pitch_deg"])
+		if tone.has("sun_yaw_deg"):
+			sun.rotation_degrees.y = float(tone["sun_yaw_deg"])
+
+func _build_indoor_room_walls(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
+	var floor_size: float = maxf(float(substrate.get("size", 96.0)), 64.0)
+	var half := floor_size * 0.5
+	var wall_h: float = maxf(float(substrate.get("wall_height", 26.0)), 14.0)
+	var wall_col := _parse_color(substrate.get("wall_color", "#e8dcc8"), Color(0.91, 0.86, 0.78))
+	var trim_col := _parse_color(substrate.get("trim_color", "#5a3d28"), Color(0.35, 0.24, 0.16))
+
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = wall_col
+	wall_mat.roughness = 0.88
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = trim_col
+	trim_mat.roughness = 0.65
+	var win_mat := StandardMaterial3D.new()
+	win_mat.albedo_color = Color(0.76, 0.90, 1.0)
+	win_mat.emission_enabled = true
+	win_mat.emission = Color(0.88, 0.93, 1.0)
+	win_mat.emission_energy_multiplier = 1.6
+
+	var room_root := Node3D.new()
+	room_root.name = "IndoorRoomShell"
+	substrate_group.add_child(room_root)
+
+	var defs := [
+		{"name": "WallNorth", "size": Vector3(floor_size, wall_h, 1.2), "pos": Vector3(0.0, wall_h * 0.5, -half)},
+		{"name": "WallSouth", "size": Vector3(floor_size, wall_h, 1.2), "pos": Vector3(0.0, wall_h * 0.5, half)},
+		{"name": "WallWest", "size": Vector3(1.2, wall_h, floor_size), "pos": Vector3(-half, wall_h * 0.5, 0.0)},
+		{"name": "WallEast", "size": Vector3(1.2, wall_h, floor_size), "pos": Vector3(half, wall_h * 0.5, 0.0)},
+	]
+	for d in defs:
+		var sb := StaticBody3D.new()
+		sb.name = str(d["name"])
+		sb.collision_layer = 1
+		sb.position = d["pos"]
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = d["size"]
+		cs.shape = bs
+		sb.add_child(cs)
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = d["size"]
+		mi.mesh = bm
+		mi.material_override = wall_mat
+		sb.add_child(mi)
+		# Baseboard trim
+		var tb := MeshInstance3D.new()
+		var tbm := BoxMesh.new()
+		var sz: Vector3 = d["size"]
+		tbm.size = Vector3(sz.x + 0.12 if sz.x > sz.z else sz.x + 0.4, 2.2, sz.z + 0.4 if sz.x > sz.z else sz.z + 0.12)
+		tb.mesh = tbm
+		tb.material_override = trim_mat
+		tb.position = Vector3(0.0, -wall_h * 0.5 + 1.1, 0.0)
+		sb.add_child(tb)
+		room_root.add_child(sb)
+
+	# Sunlit window frame on North wall for believable depth & daylight direction
+	var win := MeshInstance3D.new()
+	win.name = "RoomWindow"
+	var wbm := BoxMesh.new()
+	wbm.size = Vector3(floor_size * 0.28, wall_h * 0.45, 0.4)
+	win.mesh = wbm
+	win.material_override = win_mat
+	win.position = Vector3(0.0, wall_h * 0.55, -half + 0.9)
+	room_root.add_child(win)
+	scene_root.set_meta("indoor_setting", true)
+
+func _attach_procedural_streamer(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
+	var script_path := "res://scripts/core/ProceduralWorldStreamer.gd"
+	if not ResourceLoader.exists(script_path):
+		return
+	var s_script: Variant = load(script_path)
+	if s_script == null:
+		return
+	var streamer: Node3D = s_script.new()
+	streamer.name = "ProceduralWorldStreamer"
+	var skind := str(substrate.get("stream_kind", "voxel_streaming")).to_lower()
+	streamer.set("stream_kind", skind)
+	streamer.set("world_seed", int(substrate.get("seed", 4242)))
+	streamer.set("chunk_size", int(substrate.get("chunk_size", 16 if skind == "voxel_streaming" else 32)))
+	streamer.set("render_radius", clampi(int(substrate.get("render_radius", 3)), 2, 5))
+	streamer.set("day_night_cycle", bool(substrate.get("day_night_cycle", skind == "voxel_streaming")))
+	streamer.set("biome_style", str(substrate.get("biome_style", "temperate")))
+	if substrate.has("surface_color") or substrate.has("floor_color"):
+		streamer.set("surface_color", _parse_color(substrate.get("surface_color", substrate.get("floor_color")), Color(0.28, 0.56, 0.24)))
+	if substrate.has("accent_color"):
+		streamer.set("accent_color", _parse_color(substrate.get("accent_color"), Color(0.45, 0.48, 0.52)))
+	substrate_group.add_child(streamer)
+	scene_root.set_meta("procedural_streaming_enabled", true)
+	scene_root.set_meta("stream_kind", skind)
+	scene_root.set_meta("world_bounds_half_extent", 0.0)
+
+func _apply_streaming_substrate(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
+	var skind := str(substrate.get("stream_kind", "voxel_streaming")).to_lower()
+	# Remove static flat GroundFloor visual & collider for voxel/heightmap streaming so true chunks rule
+	var ground_floor := scene_root.find_child("GroundFloor", true, false) as StaticBody3D
+	if ground_floor != null:
+		if skind == "voxel_streaming" or skind == "heightmap_streaming":
+			var mesh_inst := ground_floor.find_child("GroundMesh", true, false) as MeshInstance3D
+			if mesh_inst != null:
+				mesh_inst.visible = false
+			var col := ground_floor.find_child("CollisionShape3D", true, false) as CollisionShape3D
+			if col != null:
+				col.disabled = true
+		else:
+			var col2 := ground_floor.find_child("CollisionShape3D", true, false) as CollisionShape3D
+			if col2 != null and col2.shape is BoxShape3D:
+				(col2.shape as BoxShape3D).size = Vector3(512.0, 0.4, 512.0)
+
+	var player_char := scene_root.find_child("PlayerCharacter", true, false) as Node3D
+	if player_char != null:
+		player_char.position = Vector3(0.0, 1.35 if skind == "voxel_streaming" else 1.2, 0.0)
+
+	if skind == "voxel_streaming":
+		scene_root.set_meta("voxel_substrate", true)
+	_attach_procedural_streamer(scene_root, substrate_group, substrate)
+
 func _build_ambient_atmosphere(root: Node3D, palette: Dictionary) -> void:
 	var existing := root.find_child("AmbientAtmosphereParticles", true, false)
 	if existing != null:
@@ -1062,10 +1265,7 @@ func _set_owner_for_dynamic_children(node: Node, scene_owner: Node) -> void:
 	for child in node.get_children():
 		if child.owner == null or child.owner == scene_owner:
 			child.owner = scene_owner
-			if child.scene_file_path == "":
-				_set_owner_recursive(child, scene_owner)
-			else:
-				_set_owner_for_dynamic_children(child, scene_owner)
+			_set_owner_for_dynamic_children(child, scene_owner)
 
 
 func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
@@ -1097,11 +1297,6 @@ func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
 	if avatar == null:
 		return
 
-	# Ensure PackedScene.pack() always serializes all generated GLTF descendant meshes
-	avatar.scene_file_path = ""
-	for desc in avatar.find_children("*", "", true, false):
-		desc.owner = null
-
 	# Remove any old bespoke avatar or bare CapsuleMesh primitives
 	var old_avatar := player.get_node_or_null("PlayerAvatarMesh")
 	if old_avatar != null:
@@ -1130,26 +1325,14 @@ func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
 			(m as MeshInstance3D).material_override = mat
 
 	# Ground bottom of avatar mesh flush to y=0.0 relative to PlayerCharacter
-	# and auto-normalize microscopic sculpted models (max extent < 1.0m) for camera readability.
-	var has_bounds := false
-	var combined_min := Vector3(999999.0, 999999.0, 999999.0)
-	var combined_max := Vector3(-999999.0, -999999.0, -999999.0)
+	var min_y := 999999.0
 	for m in avatar.find_children("", "MeshInstance3D", true, false):
 		var mi := m as MeshInstance3D
 		if mi.mesh != null:
 			var aabb := mi.transform * mi.mesh.get_aabb()
-			combined_min = Vector3(minf(combined_min.x, aabb.position.x), minf(combined_min.y, aabb.position.y), minf(combined_min.z, aabb.position.z))
-			combined_max = Vector3(maxf(combined_max.x, aabb.end.x), maxf(combined_max.y, aabb.end.y), maxf(combined_max.z, aabb.end.z))
-			has_bounds = true
-	if has_bounds:
-		var extent := (combined_max - combined_min) * avatar.scale
-		var max_extent := maxf(extent.x, maxf(extent.y, extent.z))
-		var target_extent := 2.4 if (motion_style == "vehicle" or motion_style == "hover") else 1.85
-		if max_extent > 0.01 and max_extent < 1.0:
-			var boost := clampf(target_extent / max_extent, 1.0, 8.0)
-			avatar.scale *= boost
-			print("[Compositor] Auto-scaled compact player_avatar (%.2fm -> %.2fm, factor=%.2fx)" % [max_extent, max_extent * boost, boost])
-		avatar.position.y = -(combined_min.y * avatar.scale.y)
+			min_y = minf(min_y, aabb.position.y * avatar.scale.y)
+	if min_y < 999990.0:
+		avatar.position.y = -min_y
 
 	player.add_child(avatar)
 	player.set_meta("player_avatar_glb", glb_path)

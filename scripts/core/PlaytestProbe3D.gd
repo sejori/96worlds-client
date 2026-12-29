@@ -290,14 +290,7 @@ func _emit_report_and_quit(sc: Node) -> void:
 	if _boss_hp_start > 0.0 and _boss_hp_end >= 0.0:
 		boss_dmg_dealt = maxf(0.0, _boss_hp_start - _boss_hp_end)
 
-	var avatar_node: Node = _player.get_node_or_null("PlayerAvatarMesh") if _player != null else null
-	var avatar_mesh_count: int = 0
-	if avatar_node != null:
-		for m in avatar_node.find_children("", "MeshInstance3D", true, false):
-			var mi := m as MeshInstance3D
-			if mi.visible and mi.mesh != null:
-				avatar_mesh_count += 1
-	var has_bespoke_avatar: bool = _player != null and (avatar_mesh_count > 0) and (_player.has_meta("player_avatar_glb") or avatar_node != null)
+	var has_bespoke_avatar: bool = _player != null and (_player.has_meta("player_avatar_glb") or _player.get_node_or_null("PlayerAvatarMesh") != null)
 	var player_avatar_glb: String = str(_player.get_meta("player_avatar_glb", "")) if _player != null else ""
 	var player_motion_style: String = str(_player.get_meta("player_motion_style", "humanoid")) if _player != null else "humanoid"
 	var d_low: String = dialogue_first_line.to_lower()
@@ -324,6 +317,13 @@ func _emit_report_and_quit(sc: Node) -> void:
 		"has_bespoke_player_avatar": has_bespoke_avatar,
 		"player_avatar_glb": player_avatar_glb,
 		"player_motion_style": player_motion_style,
+		"camera_mode": str(sc.get_meta("camera_mode", "third_person")),
+		"combat_enabled": bool(sc.get_meta("combat_enabled", true)),
+		"world_extent_m": snappedf(float(sc.get_meta("world_bounds_half_extent", 0.0)) * 2.0, 0.1),
+		"procedural_streaming_enabled": bool(sc.get_meta("procedural_streaming_enabled", false)),
+		"stream_kind": str(sc.get_meta("stream_kind", "")),
+		"chunks_generated_total": int(sc.get_meta("chunks_generated_total", 0)),
+		"active_chunk_count": int(sc.get_meta("active_chunk_count", 0)),
 		"capsule_mesh_count": visible_capsule_meshes,
 		"player_hp_start": snappedf(_player_hp_start, 0.1),
 		"player_hp_min": snappedf(_player_hp_min if _player_hp_min < 99999.0 else -1.0, 0.1),

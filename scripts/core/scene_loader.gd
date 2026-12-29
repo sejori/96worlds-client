@@ -93,16 +93,25 @@ func _mount_zone(zone_instance: Node) -> void:
 	var is_dst: bool = is_dst_fuzz_mode()
 	var is_showcase: bool = is_showcase_demo_mode()
 	var is_probe: bool = is_playtest_probe_mode()
-	if (is_showcase or is_probe) and not is_dst:
+	var is_vision_qa: bool = is_vision_qa_bridge_mode()
+	if (is_showcase or is_probe) and not is_dst and not is_vision_qa:
 		_ensure_showcase_agent(zone_instance)
 	if is_probe:
 		_ensure_playtest_probe(zone_instance)
-	if not is_showcase and not is_probe:
+	if is_vision_qa or (not is_showcase and not is_probe):
 		_ensure_player_controller(zone_instance)
 	if is_dst:
 		_ensure_dst_fuzzer(zone_instance)
-	if not is_showcase and not is_probe and not is_dst:
+	if not is_showcase and not is_probe and not is_dst and not is_vision_qa:
 		_ensure_touch_controls(zone_instance)
+
+static func is_vision_qa_bridge_mode() -> bool:
+	var all_args: PackedStringArray = OS.get_cmdline_args()
+	all_args.append_array(OS.get_cmdline_user_args())
+	for arg in all_args:
+		if arg == "--vision-qa-bridge":
+			return true
+	return false
 
 static func is_showcase_demo_mode() -> bool:
 	var all_args: PackedStringArray = OS.get_cmdline_args()
@@ -130,10 +139,16 @@ static func is_dst_fuzz_mode() -> bool:
 
 static func _ensure_player_controller(zone_instance: Node) -> void:
 	var pc: Node = zone_instance.find_child("PlayerCharacter", true, false)
-	if pc is CharacterBody3D and pc.get_script() == null:
-		var ctrl_script: Variant = load("res://scripts/controllers/player_controller.gd")
-		if ctrl_script != null:
-			pc.set_script(ctrl_script)
+	if pc is CharacterBody3D:
+		var is_vision_qa: bool = is_vision_qa_bridge_mode()
+		if is_vision_qa or pc.get_script() == null:
+			var ctrl_script: Variant = load("res://scripts/controllers/player_controller.gd")
+			if ctrl_script != null:
+				pc.set_script(ctrl_script)
+		if is_vision_qa:
+			for m in pc.find_children("", "MoverComponentBase", true, false):
+				if "is_enabled" in m:
+					m.set("is_enabled", false)
 
 static func _ensure_dst_fuzzer(zone_instance: Node) -> void:
 	if zone_instance.get_node_or_null("DeterministicSimFuzzer") == null:
