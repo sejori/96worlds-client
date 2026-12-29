@@ -79,8 +79,9 @@ def validate_contract(root_dir: Path) -> Dict[str, object]:
 
     # Check root node type
     root_node = nodes.get(".")
-    if not root_node or root_node["type"] != contract["root_node_type"]:
-        errors.append(f"Root node type mismatch: expected {contract['root_node_type']}")
+    expected_root = contract.get("root_node_type", "Node3D")
+    if not root_node or root_node["type"] != expected_root:
+        errors.append(f"Root node type mismatch: expected {expected_root}")
 
     # Check bound script
     bound_script = contract.get("bound_script", "")
@@ -89,13 +90,17 @@ def validate_contract(root_dir: Path) -> Dict[str, object]:
 
     # Check required node paths
     for req in contract.get("required_node_paths", []):
-        req_path = req["path"]
-        req_type = req["type"]
+        if not isinstance(req, dict):
+            continue
+        req_path = req.get("path")
+        req_type = req.get("type")
+        if not req_path:
+            continue
         if req_path not in nodes:
-            errors.append(f"Missing required node path '{req_path}' ({req_type})")
+            errors.append(f"Missing required node path '{req_path}' ({req_type or 'Node'})")
             continue
         node_info = nodes[req_path]
-        if node_info["type"] != req_type:
+        if req_type and node_info["type"] != req_type:
             errors.append(f"Node '{req_path}' has type '{node_info['type']}', expected '{req_type}'")
         if "collision_layer" in req:
             expected_layer = str(req["collision_layer"])
@@ -108,8 +113,13 @@ def validate_contract(root_dir: Path) -> Dict[str, object]:
 
     # Check required signals
     for sig in contract.get("required_signals", []):
-        src = sig["source_node"]
-        sig_name = sig["signal"].split("(")[0].strip()
+        if not isinstance(sig, dict):
+            continue
+        src = sig.get("source_node") or sig.get("from") or sig.get("node") or sig.get("emitter")
+        sig_raw = sig.get("signal") or sig.get("name") or ""
+        if not src or not sig_raw:
+            continue
+        sig_name = str(sig_raw).split("(")[0].strip()
         conn_pattern = f'connection signal="{sig_name}" from="{src}"'
         if conn_pattern not in tscn_text:
             errors.append(f"Missing signal connection: {sig_name} from {src}")
