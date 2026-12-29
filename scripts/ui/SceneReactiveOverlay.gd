@@ -1175,12 +1175,16 @@ func _update_telemetry() -> void:
 	else:
 		_turn_row.visible = false
 
-	# 4. VoxelWorldGenerator / voxel_substrate
+	# 4. VoxelWorldGenerator / voxel_streaming (never show Voxel Hotbar in RTS overhead mode)
 	var is_voxel := false
-	if sc != null and sc.has_meta("voxel_substrate"):
-		is_voxel = true
-	elif sc != null and not sc.find_children("", "VoxelWorldGenerator", true, false).is_empty():
-		is_voxel = true
+	var cam_mode_str := str(sc.get_meta("camera_mode", "")).to_lower() if sc != null else ""
+	if cam_mode_str != "rts_overhead" and sc != null:
+		if str(sc.get_meta("stream_kind", "")) == "voxel_streaming":
+			is_voxel = true
+		elif sc.has_meta("voxel_substrate") and str(sc.get_meta("stream_kind", "")) == "":
+			is_voxel = true
+		elif not sc.find_children("", "VoxelWorldGenerator", true, false).is_empty():
+			is_voxel = true
 
 	if is_voxel:
 		_voxel_row.visible = true
@@ -1575,8 +1579,18 @@ func _set_active_dialogue_node(path: String, node_title: String, prompt_fallback
 			text = _gdd_dialogue_preview
 			choices = [_loop_action_verb]
 		else:
-			_dialogue_balloon_panel.visible = false
-			return
+			var fallback_info := _find_first_bespoke_dialogue_line()
+			if not fallback_info.is_empty():
+				speaker = str(fallback_info.get("speaker", _loop_hud_header))
+				text = str(fallback_info.get("text", ""))
+				var fc: Variant = fallback_info.get("choices", [])
+				if fc is Array and not (fc as Array).is_empty():
+					choices = fc as Array
+				else:
+					choices = [_loop_action_verb]
+			else:
+				_dialogue_balloon_panel.visible = false
+				return
 
 	_speaker_label.text = speaker.to_upper()
 	_current_line_text = text
@@ -1608,4 +1622,38 @@ func _load_gdd_design() -> void:
 		_gdd_boss_name = str(p_dict.get("boss_name", ""))
 		_gdd_boss_max_hp = float(p_dict.get("boss_max_hp", 2400.0))
 		_gdd_zone_title = str(p_dict.get("zone_title", ""))
-		_gdd_dialogue_preview = str(p_dict.get("npc_dialogue_preview", ""))
+		_gdd_dialogue_preview = str(p_dict.get("npc_dialogue_preview", "")).strip_edges()
+		var dlow := _gdd_dialogue_preview.to_lower()
+		if dlow == "survive the realm!" or dlow == "survive the realm" or dlow == "explore the world" or dlow == "hello adventurer":
+			_gdd_dialogue_preview = ""
+
+func _find_first_bespoke_dialogue_line() -> Dictionary:
+	var dir := DirAccess.open("res://dialogues")
+	if dir == null:
+		return {}
+	var bespoke: Array[String] = []
+	var fallback_list: Array[String] = []
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while not fname.is_empty():
+		if not dir.current_is_dir() and fname.ends_with(".dialogue"):
+			if fname == "prison_break.dialogue":
+				fallback_list.append("res://dialogues/" + fname)
+			else:
+				bespoke.append("res://dialogues/" + fname)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	bespoke.sort()
+	var candidates: Array[String] = []
+	candidates.append_array(bespoke)
+	candidates.append_array(fallback_list)
+	for cand in candidates:
+		var parsed := _load_and_cache_dialogue(cand)
+		for k in parsed.keys():
+			var info: Variant = parsed[k]
+			if info is Dictionary:
+				var line_txt := str((info as Dictionary).get("text", "")).strip_edges()
+				var llow := line_txt.to_lower()
+				if not line_txt.is_empty() and llow != "survive the realm!" and llow != "survive the realm":
+					return info as Dictionary
+	return {}

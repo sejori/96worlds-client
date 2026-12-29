@@ -40,6 +40,7 @@ var _seed_max_hit_seen: float = 0.0
 var _prev_hp: float = -1.0
 var _boot_warmup: int = 0
 var _chunks_at_seed_start: int = 0
+var _chunks_initial: int = -1
 var _streaming_enabled: bool = false
 
 var _violations: Array[Dictionary] = []
@@ -99,6 +100,8 @@ func _start_seed(idx: int) -> void:
 	if sc_start != null:
 		_streaming_enabled = bool(sc_start.get_meta("procedural_streaming_enabled", false))
 		_chunks_at_seed_start = int(sc_start.get_meta("chunks_generated_total", 0))
+		if _chunks_initial < 0 and _chunks_at_seed_start > 0:
+			_chunks_initial = _chunks_at_seed_start
 
 	if _player != null and is_instance_valid(_player) and _initial_spawn_captured:
 		_player.global_position = _initial_spawn
@@ -322,8 +325,9 @@ func _finalize_current_seed(seed_val: int) -> void:
 	# INV_TERRAIN_EXPANSION: when procedural streaming is active, walking outward must expand chunks
 	var sc_end: Node = get_tree().current_scene if get_tree() != null else null
 	var chunks_end: int = int(sc_end.get_meta("chunks_generated_total", 0)) if sc_end != null else 0
-	if _seed_idx == 2 and _streaming_enabled and _seed_distance_m > 16.0 and chunks_end <= _chunks_at_seed_start:
-		_record_violation(seed_val, "INV_TERRAIN_EXPANSION", "Chunks did not expand after moving %.1fm (start=%d end=%d)" % [_seed_distance_m, _chunks_at_seed_start, chunks_end])
+	var baseline_chunks: int = _chunks_initial if _chunks_initial > 0 else _chunks_at_seed_start
+	if _seed_idx == 2 and _streaming_enabled and _seed_distance_m > 16.0 and chunks_end <= baseline_chunks:
+		_record_violation(seed_val, "INV_TERRAIN_EXPANSION", "Chunks did not expand after moving %.1fm (baseline=%d start=%d end=%d)" % [_seed_distance_m, baseline_chunks, _chunks_at_seed_start, chunks_end])
 
 	_seed_results.append({
 		"seed": seed_val,
