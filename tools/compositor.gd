@@ -100,6 +100,10 @@ func compose_from_manifest(spec: Dictionary) -> int:
 	var nature_group := _get_or_create_subgroup(entities_root, "Nature")
 	var substrate_group := _get_or_create_subgroup(entities_root, "Substrate")
 
+	# Support Declarative "player_avatar" Block (bespoke prompt-matched hero/vehicle/commander .glb)
+	if spec.has("player_avatar") and spec["player_avatar"] is Dictionary:
+		_apply_player_avatar(scene_root, spec["player_avatar"] as Dictionary)
+
 	# Support Declarative "substrate" Block (Phase 3)
 	if spec.has("substrate") and spec["substrate"] is Dictionary:
 		_apply_substrate(scene_root, spec["substrate"] as Dictionary)
@@ -129,7 +133,7 @@ func compose_from_manifest(spec: Dictionary) -> int:
 					if gen is Node3D:
 						inst = gen as Node3D
 						inst.set_meta("source_glb", asset_path)
-						if ent_dict.has("color_hex"):
+						if bool(ent_dict.get("override_color", false)) and ent_dict.has("color_hex"):
 							var tint := _parse_color(ent_dict["color_hex"], Color(0.85, 0.85, 0.90))
 							var mat := StandardMaterial3D.new()
 							mat.albedo_color = tint
@@ -350,13 +354,22 @@ func _apply_substrate(scene_root: Node3D, substrate: Dictionary) -> void:
 			_apply_flat_arena_substrate(scene_root, substrate_group, substrate)
 
 func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, substrate: Dictionary) -> void:
-	# Always extend ground to the horizon (>= 260m) so the world never looks like a floating slab
-	var floor_size: float = maxf(float(substrate.get("size", 260.0)), 260.0)
+	var is_indoor: bool = bool(substrate.get("indoor", false))
+	var floor_pattern: String = str(substrate.get("floor_pattern", "terrain"))
+	var floor_size: float = float(substrate.get("size", 80.0 if is_indoor else 260.0))
+	if not is_indoor:
+		floor_size = maxf(floor_size, 260.0)
+	else:
+		floor_size = maxf(floor_size, 48.0)
+
 	var base_col := Color(0.22, 0.25, 0.28, 1.0)
 	if substrate.has("floor_color") or substrate.has("floor_albedo"):
 		var raw_col: Variant = substrate.get("floor_color", substrate.get("floor_albedo", null))
 		if raw_col != null:
 			base_col = _parse_color(raw_col, base_col)
+
+	var floor_metallic := 0.38 if floor_pattern == "sci_fi_deck" else 0.12
+	var floor_roughness := 0.46 if floor_pattern == "sci_fi_deck" else (0.72 if floor_pattern == "wood_planks" else 0.84)
 
 	# Update existing GroundFloor if present
 	var ground_floor := scene_root.find_child("GroundFloor", true, false) as StaticBody3D
@@ -371,9 +384,17 @@ func _apply_flat_arena_substrate(scene_root: Node3D, substrate_group: Node3D, su
 			mesh_inst = meshes[0] as MeshInstance3D
 		if mesh_inst != null and mesh_inst.mesh is BoxMesh:
 			(mesh_inst.mesh as BoxMesh).size = Vector3(floor_size, 0.4, floor_size)
-			mesh_inst.material_override = _build_procedural_ground_material(base_col)
+			mesh_inst.material_override = _build_procedural_ground_material(base_col, floor_metallic, floor_roughness, floor_pattern)
 
-	_build_horizon_vista(substrate_group, base_col)
+	if is_indoor:
+		scene_root.set_meta("indoor_setting", true)
+		var old_vista := substrate_group.get_node_or_null("HorizonVistaRing")
+		if old_vista != null:
+			substrate_group.remove_child(old_vista)
+			old_vista.free()
+	else:
+		scene_root.set_meta("indoor_setting", false)
+		_build_horizon_vista(substrate_group, base_col)
 
 	# Optional glowing liquid / lava sub-plane
 	if substrate.has("liquid_color") or substrate.has("liquid_level"):
@@ -850,14 +871,9 @@ func _apply_palette(root: Node3D, palette: Dictionary) -> void:
 		floor_col = _parse_color(palette["sky_horizon"], floor_col).darkened(0.6)
 		has_floor_tint = true
 
-	if ground_mesh_node != null and has_floor_tint:
-		var floor_mat := StandardMaterial3D.new()
-		floor_mat.albedo_color = floor_col
-		floor_mat.roughness = 0.85
-		floor_mat.metallic = 0.15
-		ground_mesh_node.set_surface_override_material(0, floor_mat)
-		if ground_mesh_node.mesh != null:
-			ground_mesh_node.mesh.material = floor_mat
+	if ground_mesh_node != null and has_floor_tint and ground_mesh_node.material_override == null:
+		var floor_mat := _build_procedural_ground_material(floor_col, 0.14, 0.84, "terrain")
+		ground_mesh_node.material_override = floor_mat
 
 func _build_ambient_atmosphere(root: Node3D, palette: Dictionary) -> void:
 	var existing := root.find_child("AmbientAtmosphereParticles", true, false)
@@ -1049,18 +1065,109 @@ func _set_owner_for_dynamic_children(node: Node, scene_owner: Node) -> void:
 			_set_owner_for_dynamic_children(child, scene_owner)
 
 
-func _build_procedural_ground_material(base_color: Color, metallic: float = 0.12, roughness: float = 0.84) -> StandardMaterial3D:
+func _apply_player_avatar(scene_root: Node3D, cfg: Dictionary) -> void:
+	var player := scene_root.find_child("PlayerCharacter", true, false) as Node3D
+	if player == null:
+		return
+	var glb_path := str(cfg.get("glb_path", cfg.get("path", ""))).strip_edges()
+	var motion_style := str(cfg.get("motion_style", "humanoid")).strip_edges().to_lower()
+	var display_name := str(cfg.get("display_name", "Player")).strip_edges()
+
+	if cfg.has("spawn_position") and cfg["spawn_position"] is Array:
+		var sp: Array = cfg["spawn_position"] as Array
+		if sp.size() >= 3:
+			player.position = Vector3(float(sp[0]), maxf(0.25, float(sp[1])), float(sp[2]))
+
+	if glb_path.is_empty() or not (glb_path.ends_with(".glb") or glb_path.ends_with(".gltf")):
+		return
+	var abs_glb := ProjectSettings.globalize_path(glb_path)
+	if not FileAccess.file_exists(glb_path) and not FileAccess.file_exists(abs_glb):
+		push_warning("[Compositor] player_avatar GLB not found: %s" % glb_path)
+		return
+
+	var gltf_doc := GLTFDocument.new()
+	var gltf_state := GLTFState.new()
+	if gltf_doc.append_from_file(abs_glb, gltf_state) != OK:
+		push_warning("[Compositor] Failed to parse player_avatar GLB: %s" % glb_path)
+		return
+	var avatar := gltf_doc.generate_scene(gltf_state) as Node3D
+	if avatar == null:
+		return
+
+	# Remove any old bespoke avatar or bare CapsuleMesh primitives
+	var old_avatar := player.get_node_or_null("PlayerAvatarMesh")
+	if old_avatar != null:
+		player.remove_child(old_avatar)
+		old_avatar.free()
+	for child in player.find_children("", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh is CapsuleMesh:
+			mi.visible = false
+
+	avatar.name = "PlayerAvatarMesh"
+	avatar.set_meta("source_glb", glb_path)
+
+	if cfg.has("scale") and cfg["scale"] is Array:
+		var sc_arr: Array = cfg["scale"] as Array
+		if sc_arr.size() >= 3:
+			avatar.scale = Vector3(float(sc_arr[0]), float(sc_arr[1]), float(sc_arr[2]))
+
+	if bool(cfg.get("override_color", false)) and cfg.has("color_hex"):
+		var tint := _parse_color(cfg["color_hex"], Color(0.85, 0.85, 0.90))
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = tint
+		mat.metallic = float(cfg.get("metallic", 0.35))
+		mat.roughness = float(cfg.get("roughness", 0.45))
+		for m in avatar.find_children("", "MeshInstance3D", true, false):
+			(m as MeshInstance3D).material_override = mat
+
+	# Ground bottom of avatar mesh flush to y=0.0 relative to PlayerCharacter
+	var min_y := 999999.0
+	for m in avatar.find_children("", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if mi.mesh != null:
+			var aabb := mi.transform * mi.mesh.get_aabb()
+			min_y = minf(min_y, aabb.position.y * avatar.scale.y)
+	if min_y < 999990.0:
+		avatar.position.y = -min_y
+
+	player.add_child(avatar)
+	player.set_meta("player_avatar_glb", glb_path)
+	player.set_meta("player_motion_style", motion_style)
+	player.set_meta("display_name", display_name)
+	print("[Compositor] Attached bespoke player_avatar '%s' (style=%s)" % [glb_path, motion_style])
+
+func _build_procedural_ground_material(base_color: Color, metallic: float = 0.12, roughness: float = 0.84, pattern: String = "terrain") -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = base_color
 	mat.metallic = metallic
 	mat.roughness = roughness
 	mat.uv1_triplanar = true
-	mat.uv1_scale = Vector3(0.14, 0.14, 0.14)
+	match pattern.to_lower():
+		"wood_planks":
+			mat.uv1_scale = Vector3(0.08, 0.42, 0.42)
+		"sci_fi_deck":
+			mat.uv1_scale = Vector3(0.28, 0.28, 0.28)
+		"stone_tiles", "tiles":
+			mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
+		"sand_marble":
+			mat.uv1_scale = Vector3(0.16, 0.16, 0.16)
+		_:
+			mat.uv1_scale = Vector3(0.14, 0.14, 0.14)
 
 	var noise := FastNoiseLite.new()
-	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	noise.frequency = 0.045
-	noise.fractal_octaves = 4
+	if pattern.to_lower() == "wood_planks":
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.frequency = 0.08
+		noise.fractal_octaves = 3
+	elif pattern.to_lower() == "sci_fi_deck" or pattern.to_lower() == "stone_tiles" or pattern.to_lower() == "tiles":
+		noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+		noise.frequency = 0.09
+		noise.fractal_octaves = 2
+	else:
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.frequency = 0.045
+		noise.fractal_octaves = 4
 
 	var albedo_tex := NoiseTexture2D.new()
 	albedo_tex.width = 256

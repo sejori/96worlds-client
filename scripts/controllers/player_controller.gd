@@ -34,17 +34,13 @@ func _ensure_collision_and_visuals() -> void:
 	if find_children("", "MeshInstance3D", true, false).is_empty():
 		var mesh_inst := MeshInstance3D.new()
 		mesh_inst.name = "PlayerMesh"
-		var cap_mesh := CapsuleMesh.new()
-		cap_mesh.radius = 0.55
-		cap_mesh.height = 1.8
+		var box_m := BoxMesh.new()
+		box_m.size = Vector3(0.65, 1.5, 0.45)
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color("#38bdf8")
-		mat.emission_enabled = true
-		mat.emission = Color("#0284c7")
-		mat.emission_energy_multiplier = 0.6
-		cap_mesh.material = mat
-		mesh_inst.mesh = cap_mesh
-		mesh_inst.position = Vector3(0.0, 0.9, 0.0)
+		box_m.material = mat
+		mesh_inst.mesh = box_m
+		mesh_inst.position = Vector3(0.0, 0.85, 0.0)
 		add_child(mesh_inst)
 
 	if _shield_mesh == null:

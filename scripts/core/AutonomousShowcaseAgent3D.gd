@@ -39,6 +39,12 @@ var _hero_left_leg: Node3D = null
 var _hero_right_leg: Node3D = null
 var _hero_left_arm: Node3D = null
 var _hero_right_arm: Node3D = null
+var _avatar_visual_node: Node3D = null
+var _avatar_base_y: float = 0.0
+var _visited_trigger_ids: Dictionary = {} # instance_id -> sim elapsed sec
+var _trigger_pause_timer: float = 0.0
+var _showcase_sim_time: float = 0.0
+var _prev_hero_yaw: float = 0.0
 var _locked_hostile: Node3D = null
 var _hostile_lock_timer: float = 0.0
 var _smooth_vel_xz: Vector3 = Vector3.ZERO
@@ -155,11 +161,30 @@ func _ensure_visible_hero_mesh() -> void:
 	if protagonist == null:
 		return
 
-	# Hide any bare primitive CapsuleMesh so our articulated 3D character rig shines
+	# Always hide any bare primitive CapsuleMesh
 	var existing_meshes := protagonist.find_children("", "MeshInstance3D", true, false)
+	var has_custom_mesh := false
 	for m in existing_meshes:
-		if m is MeshInstance3D and (m as MeshInstance3D).mesh is CapsuleMesh:
-			(m as MeshInstance3D).visible = false
+		if m is MeshInstance3D:
+			var mi := m as MeshInstance3D
+			if mi.mesh is CapsuleMesh:
+				mi.visible = false
+			elif mi.mesh != null:
+				has_custom_mesh = true
+
+	var bespoke_avatar := protagonist.get_node_or_null("PlayerAvatarMesh") as Node3D
+	if bespoke_avatar != null:
+		_avatar_visual_node = bespoke_avatar
+		_avatar_base_y = bespoke_avatar.position.y
+		return
+
+	if protagonist.has_meta("player_avatar_glb") or has_custom_mesh:
+		for ch in protagonist.get_children():
+			if ch is Node3D and ch.name != "CollisionShape3D" and ch.name != "ActionMover3D":
+				_avatar_visual_node = ch as Node3D
+				_avatar_base_y = _avatar_visual_node.position.y
+				return
+		return
 
 	if protagonist.get_node_or_null("ShowcaseHeroAvatar") != null:
 		return
@@ -330,25 +355,37 @@ func _physics_process(delta: float) -> void:
 	var hostile := _find_nearest_active_hostile()
 	var harvestable := _find_nearest_harvestable()
 	var collectible := _find_nearest_runner_target()
+	var trigger := _find_nearest_unvisited_dialogue_trigger()
 
-	if hostile != null:
+	if hostile != null and hostile.global_position.distance_to(protagonist.global_position) <= 18.0:
 		# Behavior 3: Combat & Boss Skirmisher
 		_physics_combat_skirmisher(delta, hostile)
 		if _attack_timer < 0.25:
 			_pulse_key("LMB", 0.30, "LMB · Attack")
 		_emit_showcase_input_state(delta, "Combat")
+	elif collectible != null:
+		# Behavior 1: Collectible, Track & Impulse Pad Runner / Racer
+		_physics_runner(delta, collectible)
+		if protagonist.velocity.y > 1.5 or not protagonist.is_on_floor():
+			_pulse_key("SPACE", 0.30, "SPACE · Boost")
+		_emit_showcase_input_state(delta, "Race" if str(protagonist.get_meta("player_motion_style", "")).to_lower() == "vehicle" else "Traversal")
 	elif harvestable != null and not _is_strategy_scene():
 		# Behavior 2: Resource Harvester
 		_physics_resource_harvester(delta, harvestable)
 		if protagonist.velocity.length() < 0.5:
 			_pulse_key("E", 0.35, "E · Harvest")
 		_emit_showcase_input_state(delta, "Harvest")
-	elif collectible != null:
-		# Behavior 1: Collectible & Impulse Pad Runner
-		_physics_runner(delta, collectible)
-		if protagonist.velocity.y > 1.5 or not protagonist.is_on_floor():
-			_pulse_key("SPACE", 0.30, "SPACE · Boost Jump")
-		_emit_showcase_input_state(delta, "Traversal")
+	elif trigger != null:
+		# Behavior 4: Clue / NPC / Quest Investigation
+		_physics_investigator(delta, trigger)
+		if protagonist.velocity.length() < 0.5:
+			_pulse_key("E", 0.40, "E · Investigate")
+		_emit_showcase_input_state(delta, "Investigate")
+	elif hostile != null:
+		_physics_combat_skirmisher(delta, hostile)
+		if _attack_timer < 0.25:
+			_pulse_key("LMB", 0.30, "LMB · Attack")
+		_emit_showcase_input_state(delta, "Combat")
 	else:
 		# Default traversal / gentle wander
 		_physics_idle_patrol(delta)
@@ -455,18 +492,48 @@ func _emit_showcase_input_state(delta: float, mode_label: String) -> void:
 	else:
 		caption = "WASD · " + mode_label
 
-	# Animate articulated hero limbs based on horizontal speed & attack pulse
+	# Animate bespoke player avatar (vehicle / hover / commander / humanoid) OR fallback rig
 	if protagonist != null and is_instance_valid(protagonist):
+		_showcase_sim_time += delta
 		var spd := Vector2(protagonist.velocity.x, protagonist.velocity.z).length()
-		if spd > 0.35:
-			_hero_anim_phase += delta * clampf(spd * 1.4, 4.0, 14.0)
-			var swing := sin(_hero_anim_phase) * 0.65
-			if _hero_left_leg != null: _hero_left_leg.rotation.x = swing
-			if _hero_right_leg != null: _hero_right_leg.rotation.x = -swing
-			if _hero_left_arm != null: _hero_left_arm.rotation.x = -swing * 0.7
-			if _hero_right_arm != null: _hero_right_arm.rotation.x = swing * 0.7
-		if active_keys.has("LMB") and _hero_right_arm != null:
-			_hero_right_arm.rotation.x = -1.25
+		var yaw_delta := angle_difference(_prev_hero_yaw, protagonist.rotation.y)
+		_prev_hero_yaw = protagonist.rotation.y
+		var motion_style := str(protagonist.get_meta("player_motion_style", "humanoid")).to_lower()
+
+		if _avatar_visual_node != null and is_instance_valid(_avatar_visual_node):
+			match motion_style:
+				"vehicle":
+					var bank := clampf(-yaw_delta * 2.8, -0.22, 0.22)
+					_avatar_visual_node.rotation.z = lerp(_avatar_visual_node.rotation.z, bank, clampf(delta * 8.0, 0.0, 1.0))
+					var engine_bounce := sin(_showcase_sim_time * 24.0) * (0.025 if spd > 0.5 else 0.006)
+					_avatar_visual_node.position.y = _avatar_base_y + engine_bounce
+					_avatar_visual_node.rotation.x = lerp(_avatar_visual_node.rotation.x, clampf(spd * 0.006, 0.0, 0.06), clampf(delta * 6.0, 0.0, 1.0))
+				"hover":
+					_avatar_visual_node.position.y = _avatar_base_y + 0.18 + sin(_showcase_sim_time * 3.5) * 0.12
+					_avatar_visual_node.rotation.z = lerp(_avatar_visual_node.rotation.z, clampf(-yaw_delta * 2.2, -0.25, 0.25), clampf(delta * 6.0, 0.0, 1.0))
+				"commander":
+					_avatar_visual_node.position.y = _avatar_base_y + sin(_showcase_sim_time * 2.4) * 0.04
+					_avatar_visual_node.rotation.z = lerp(_avatar_visual_node.rotation.z, clampf(-yaw_delta * 1.2, -0.10, 0.10), clampf(delta * 5.0, 0.0, 1.0))
+				_:
+					if spd > 0.35:
+						_hero_anim_phase += delta * clampf(spd * 1.5, 4.5, 13.0)
+						_avatar_visual_node.position.y = _avatar_base_y + absf(sin(_hero_anim_phase)) * 0.09
+						_avatar_visual_node.rotation.z = sin(_hero_anim_phase) * 0.06
+						_avatar_visual_node.rotation.x = lerp(_avatar_visual_node.rotation.x, 0.10 if not active_keys.has("LMB") else 0.22, clampf(delta * 10.0, 0.0, 1.0))
+					else:
+						_avatar_visual_node.position.y = _avatar_base_y + sin(_showcase_sim_time * 2.2) * 0.025
+						_avatar_visual_node.rotation.z = lerp(_avatar_visual_node.rotation.z, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+						_avatar_visual_node.rotation.x = lerp(_avatar_visual_node.rotation.x, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+		else:
+			if spd > 0.35:
+				_hero_anim_phase += delta * clampf(spd * 1.4, 4.0, 14.0)
+				var swing := sin(_hero_anim_phase) * 0.65
+				if _hero_left_leg != null: _hero_left_leg.rotation.x = swing
+				if _hero_right_leg != null: _hero_right_leg.rotation.x = -swing
+				if _hero_left_arm != null: _hero_left_arm.rotation.x = -swing * 0.7
+				if _hero_right_arm != null: _hero_right_arm.rotation.x = swing * 0.7
+			if active_keys.has("LMB") and _hero_right_arm != null:
+				_hero_right_arm.rotation.x = -1.25
 
 	var root := get_tree().root
 	if root != null:
@@ -632,6 +699,50 @@ func _spawn_harvest_swing_effect(target: Node3D) -> void:
 	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.25)
 	tw.tween_callback(swing.queue_free)
 
+func _find_nearest_unvisited_dialogue_trigger() -> Node3D:
+	var candidates: Array[Node] = []
+	candidates.append_array(get_tree().get_nodes_in_group("dialogue_trigger"))
+	candidates.append_array(get_tree().get_nodes_in_group("objective"))
+	var best: Node3D = null
+	var best_dist: float = 999.0
+	for c in candidates:
+		if c is Node3D and is_instance_valid(c):
+			var n := c as Node3D
+			var last_t: float = float(_visited_trigger_ids.get(n.get_instance_id(), -999.0))
+			if _showcase_sim_time - last_t < 6.0:
+				continue
+			var d := protagonist.global_position.distance_to(n.global_position)
+			if d < best_dist:
+				best_dist = d
+				best = n
+	return best
+
+func _physics_investigator(delta: float, target: Node3D) -> void:
+	var to_t := target.global_position - protagonist.global_position
+	to_t.y = 0.0
+	var dist := to_t.length()
+	if to_t.length_squared() > 0.01:
+		var yaw := atan2(-to_t.x, -to_t.z)
+		protagonist.rotation.y = lerp_angle(protagonist.rotation.y, yaw, clampf(delta * 6.5, 0.0, 1.0))
+	if dist > 2.6:
+		var dir := to_t.normalized()
+		protagonist.velocity.x = dir.x * 6.2
+		protagonist.velocity.z = dir.z * 6.2
+		_trigger_pause_timer = 0.0
+	else:
+		protagonist.velocity.x = 0.0
+		protagonist.velocity.z = 0.0
+		_trigger_pause_timer += delta
+		if _trigger_pause_timer >= 1.2:
+			_trigger_pause_timer = 0.0
+			_visited_trigger_ids[target.get_instance_id()] = _showcase_sim_time
+			var sc := get_tree().current_scene
+			if sc != null:
+				sc.set_meta("score", int(sc.get_meta("score", 0)) + 1)
+			_spawn_floating_label("Clue / Quest +1", Color(0.35, 0.88, 1.0), target.global_position + Vector3(0.0, 2.2, 0.0))
+	protagonist.velocity.y -= 19.6 * delta
+	protagonist.move_and_slide()
+
 func _manual_harvest_fallback(target: Node3D) -> void:
 	var res_name := str(target.get_meta("resource_name", "Resource"))
 	var charges: int = int(target.get_meta("charges_remaining", 5)) - 1
@@ -641,7 +752,15 @@ func _manual_harvest_fallback(target: Node3D) -> void:
 	if sc != null:
 		var tot: int = int(sc.get_meta("harvested_total", 0)) + 1
 		sc.set_meta("harvested_total", tot)
-		var key := "harvested_" + res_name
+		var safe := res_name.strip_edges().to_lower().replace(" ", "_").replace("-", "_")
+		var sanitized := ""
+		for ch_i in range(safe.length()):
+			var ch := safe[ch_i]
+			if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "_":
+				sanitized += ch
+		if sanitized.is_empty():
+			sanitized = "resource"
+		var key := "harvested_" + sanitized
 		var item_tot: int = int(sc.get_meta(key, 0)) + 1
 		sc.set_meta(key, item_tot)
 

@@ -199,6 +199,7 @@ func _emit_report_and_quit(sc: Node) -> void:
 	var glb_scale_anomalies: Array[String] = []
 	var gpu_particles_count := 0
 	var omni_lights_count := 0
+	var visible_capsule_meshes := 0
 	var has_world_env := false
 	var has_sun := false
 	var sun_energy := 0.0
@@ -219,6 +220,10 @@ func _emit_report_and_quit(sc: Node) -> void:
 			gpu_particles_count += 1
 		elif n is OmniLight3D:
 			omni_lights_count += 1
+		elif n is MeshInstance3D:
+			var mi_chk := n as MeshInstance3D
+			if mi_chk.visible and mi_chk.mesh is CapsuleMesh:
+				visible_capsule_meshes += 1
 
 		if n is Node3D and n.has_meta("source_glb"):
 			var glb_path := str(n.get_meta("source_glb"))
@@ -285,9 +290,34 @@ func _emit_report_and_quit(sc: Node) -> void:
 	if _boss_hp_start > 0.0 and _boss_hp_end >= 0.0:
 		boss_dmg_dealt = maxf(0.0, _boss_hp_start - _boss_hp_end)
 
+	var has_bespoke_avatar: bool = _player != null and (_player.has_meta("player_avatar_glb") or _player.get_node_or_null("PlayerAvatarMesh") != null)
+	var player_avatar_glb: String = str(_player.get_meta("player_avatar_glb", "")) if _player != null else ""
+	var player_motion_style: String = str(_player.get_meta("player_motion_style", "humanoid")) if _player != null else "humanoid"
+	var d_low: String = dialogue_first_line.to_lower()
+	var generic_markers: Array[String] = [
+		"be ready, danger awaits", "scout:", "prison break", "fire prison",
+		"ancient seal", "master forester", "frontier pioneer", "circuit announcer",
+		"vault keeper", "field marshal", "mainframe ai"
+	]
+	var dialogue_is_generic: bool = dialogue_first_line.strip_edges().is_empty()
+	for gm in generic_markers:
+		if d_low.contains(gm):
+			dialogue_is_generic = true
+			break
+	var mode_pill_text: String = ""
+	var ov_node: Node = sc.get_node_or_null("SceneReactiveOverlay")
+	if ov_node != null:
+		var mp_node: Node = ov_node.find_child("ModePillLabel", true, false)
+		if mp_node is Label:
+			mode_pill_text = (mp_node as Label).text
+
 	var report := {
 		"frames_simulated": _frame,
 		"sim_duration_sec": snappedf(_sim_time, 0.01),
+		"has_bespoke_player_avatar": has_bespoke_avatar,
+		"player_avatar_glb": player_avatar_glb,
+		"player_motion_style": player_motion_style,
+		"capsule_mesh_count": visible_capsule_meshes,
 		"player_hp_start": snappedf(_player_hp_start, 0.1),
 		"player_hp_min": snappedf(_player_hp_min if _player_hp_min < 99999.0 else -1.0, 0.1),
 		"player_hp_end": snappedf(_player_hp_end, 0.1),
@@ -325,8 +355,10 @@ func _emit_report_and_quit(sc: Node) -> void:
 		"ui_and_dialogue": {
 			"title_card_text": _title_card_text,
 			"title_card_truncated": _title_card_truncated,
+			"mode_pill_text": mode_pill_text,
 			"dialogue_loaded": dialogue_loaded,
 			"dialogue_first_line": dialogue_first_line,
+			"dialogue_is_generic": dialogue_is_generic,
 		},
 	}
 

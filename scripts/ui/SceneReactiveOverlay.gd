@@ -19,6 +19,12 @@ var _showcase_title_timer: float = 0.0
 var _is_showcase_mode: bool = false
 var _loop_target_score: int = 0
 var _loop_tagline: String = ""
+var _loop_mode_label: String = ""
+var _loop_hud_header: String = "STATUS"
+var _loop_vital_label: String = "HEALTH"
+var _loop_score_label: String = "SCORE"
+var _loop_resource_label: String = "RESOURCES"
+var _loop_action_verb: String = "Interact"
 var _had_boss_at_start: bool = false
 
 # Menu / Game Loop Panels
@@ -191,7 +197,7 @@ func _build_top_header() -> void:
 
 	_mode_pill_label = Label.new()
 	_mode_pill_label.name = "ModePillLabel"
-	_mode_pill_label.text = "OBJECTIVE TRIAL"
+	_mode_pill_label.text = _determine_realm_title()
 	_mode_pill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_mode_pill_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_mode_pill_label.add_theme_color_override("font_color", Color(0.35, 0.88, 1.0))
@@ -229,18 +235,20 @@ func _build_telemetry_panel() -> void:
 
 	# Header
 	var title_lbl := Label.new()
-	title_lbl.text = "REALM TELEMETRY"
+	title_lbl.name = "HudHeaderLabel"
+	title_lbl.text = _loop_hud_header
 	title_lbl.add_theme_color_override("font_color", Color(0.55, 0.70, 0.90))
 	title_lbl.add_theme_font_size_override("font_size", 11)
 	vbox.add_child(title_lbl)
 
-	# Player HP Bar
+	# Vital Bar
 	var hp_header_box := HBoxContainer.new()
 	hp_header_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(hp_header_box)
 
 	var player_lbl := Label.new()
-	player_lbl.text = "PLAYER HP"
+	player_lbl.name = "VitalLabel"
+	player_lbl.text = _loop_vital_label
 	player_lbl.add_theme_color_override("font_color", Color(0.30, 0.90, 0.55))
 	player_lbl.add_theme_font_size_override("font_size", 11)
 	player_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -366,7 +374,7 @@ func _build_dialogue_balloon() -> void:
 
 	_speaker_label = Label.new()
 	_speaker_label.name = "SpeakerLabel"
-	_speaker_label.text = "SCOUT"
+	_speaker_label.text = ""
 	_speaker_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.30))
 	_speaker_label.add_theme_font_size_override("font_size", 11)
 	speaker_pill.add_child(_speaker_label)
@@ -374,7 +382,7 @@ func _build_dialogue_balloon() -> void:
 	# Dialogue Text Label (with autowrap & typewriter)
 	_dialogue_text_label = Label.new()
 	_dialogue_text_label.name = "DialogueTextLabel"
-	_dialogue_text_label.text = "Be ready, danger awaits in this realm!"
+	_dialogue_text_label.text = ""
 	_dialogue_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_dialogue_text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_dialogue_text_label.add_theme_color_override("font_color", Color(0.95, 0.95, 0.95))
@@ -408,7 +416,7 @@ func _build_dialogue_balloon() -> void:
 
 	_choice_label = Label.new()
 	_choice_label.name = "ChoiceLabel"
-	_choice_label.text = "[E] Engage Boss (3000 HP)"
+	_choice_label.text = ""
 	_choice_label.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
 	_choice_label.add_theme_font_size_override("font_size", 11)
 	choice_pill.add_child(_choice_label)
@@ -642,6 +650,24 @@ func _load_game_loop_config() -> void:
 		var cfg_title := str(d.get("title", "")).strip_edges()
 		if not cfg_title.is_empty():
 			_gdd_zone_title = cfg_title
+		var cfg_mode := str(d.get("mode_label", "")).strip_edges()
+		if not cfg_mode.is_empty():
+			_loop_mode_label = cfg_mode
+		var cfg_hdr := str(d.get("hud_header", "")).strip_edges()
+		if not cfg_hdr.is_empty():
+			_loop_hud_header = cfg_hdr.to_upper()
+		var cfg_vital := str(d.get("vital_label", "")).strip_edges()
+		if not cfg_vital.is_empty():
+			_loop_vital_label = cfg_vital.to_upper()
+		var cfg_score := str(d.get("score_label", "")).strip_edges()
+		if not cfg_score.is_empty():
+			_loop_score_label = cfg_score.to_upper()
+		var cfg_res := str(d.get("resource_label", "")).strip_edges()
+		if not cfg_res.is_empty():
+			_loop_resource_label = cfg_res.to_upper()
+		var cfg_act := str(d.get("action_verb", "")).strip_edges()
+		if not cfg_act.is_empty():
+			_loop_action_verb = cfg_act
 
 func _build_menu_and_loop_overlays() -> void:
 	var title_text := _gdd_zone_title if not _gdd_zone_title.is_empty() else _determine_realm_title()
@@ -994,29 +1020,11 @@ func _find_boss_node() -> Node:
 	return null
 
 func _determine_realm_title() -> String:
-	var sc := get_tree().current_scene
-	if sc == null:
-		return "OBJECTIVE TRIAL"
-
-	if sc.has_meta("hex_substrate") or not get_tree().get_nodes_in_group("hex_grid").is_empty() or sc.find_children("", "TurnManager", true, false).size() > 0:
-		return "4X TACTICAL COMMAND — HEX GRID"
-
-	if sc.has_meta("voxel_substrate") or sc.find_children("", "VoxelWorldGenerator", true, false).size() > 0 or not get_tree().get_nodes_in_group("voxel").is_empty():
-		return "VOXEL SURVIVAL FRONTIER"
-
-	if not get_tree().get_nodes_in_group("harvestable").is_empty() or sc.has_meta("scattered_grove"):
-		return "RESOURCE SANCTUARY — TICK HARVESTING"
-
-	if not get_tree().get_nodes_in_group("collectible").is_empty() or not get_tree().get_nodes_in_group("impulse_pad").is_empty() or sc.has_meta("score_multiplier"):
-		return "ARCADE COLLECTOR — MULTIPLIER TRIAL"
-
-	if not get_tree().get_nodes_in_group("hostile_unit").is_empty():
-		return "COMBAT ENCOUNTER — SURVIVAL ARENA"
-
+	if not _loop_mode_label.is_empty():
+		return _loop_mode_label.substr(0, 44).to_upper()
 	if not _gdd_zone_title.is_empty():
-		return _gdd_zone_title.substr(0, 42).to_upper()
-
-	return "PLAYABLE REALM — OBJECTIVE TRIAL"
+		return _gdd_zone_title.substr(0, 44).to_upper()
+	return "LIVE WORLD"
 
 # -----------------------------------------------------------------------------
 # 2. Telemetry Panel Update
@@ -1050,14 +1058,17 @@ func _update_telemetry() -> void:
 	# 1. Collectible / Impulse Pad
 	var coll_nodes := get_tree().get_nodes_in_group("collectible")
 	var pad_nodes := get_tree().get_nodes_in_group("impulse_pad")
-	if not coll_nodes.is_empty() or not pad_nodes.is_empty():
+	if not coll_nodes.is_empty() or not pad_nodes.is_empty() or (sc != null and int(sc.get_meta("score", 0)) > 0):
 		_score_row.visible = true
 		var cur_score: int = int(sc.get_meta("score", 0)) if sc != null else 0
 		var mult: float = float(sc.get_meta("score_multiplier", 1.0)) if sc != null else 1.0
-		if mult == floorf(mult):
-			_score_row.text = "SCORE: %d  |  MULTIPLIER: x%d" % [cur_score, int(mult)]
+		if mult > 1.0:
+			if mult == floorf(mult):
+				_score_row.text = "%s: %d  |  x%d" % [_loop_score_label, cur_score, int(mult)]
+			else:
+				_score_row.text = "%s: %d  |  x%.1f" % [_loop_score_label, cur_score, mult]
 		else:
-			_score_row.text = "SCORE: %d  |  MULTIPLIER: x%.1f" % [cur_score, mult]
+			_score_row.text = "%s: %d" % [_loop_score_label, cur_score]
 	else:
 		_score_row.visible = false
 
@@ -1066,12 +1077,17 @@ func _update_telemetry() -> void:
 	if not harv_nodes.is_empty():
 		_harvest_row.visible = true
 		var tot_harv: int = int(sc.get_meta("harvested_total", 0)) if sc != null else 0
-		var oak: int = int(sc.get_meta("harvested_Oak Log", 0)) if sc != null else 0
-		var iron: int = int(sc.get_meta("harvested_Iron Ore", 0)) if sc != null else 0
-		if oak > 0 or iron > 0:
-			_harvest_row.text = "RESOURCES HARVESTED: %d (Oak: %d, Iron: %d)" % [tot_harv, oak, iron]
+		var parts: Array[String] = []
+		if sc != null:
+			for mk in sc.get_meta_list():
+				var ms := str(mk)
+				if ms.begins_with("harvested_") and ms != "harvested_total":
+					var label := ms.trim_prefix("harvested_").replace("_", " ").capitalize()
+					parts.append("%s: %d" % [label, int(sc.get_meta(mk, 0))])
+		if not parts.is_empty():
+			_harvest_row.text = "%s: %d (%s)" % [_loop_resource_label, tot_harv, ", ".join(parts.slice(0, 3))]
 		else:
-			_harvest_row.text = "RESOURCES HARVESTED: %d" % tot_harv
+			_harvest_row.text = "%s: %d" % [_loop_resource_label, tot_harv]
 	else:
 		_harvest_row.visible = false
 
@@ -1317,56 +1333,8 @@ func _load_and_cache_dialogue(path: String) -> Dictionary:
 	return parsed
 
 func _get_builtin_dialogue_nodes() -> Dictionary:
-	return {
-		"start_encounter": {
-			"title": "start_encounter",
-			"speaker": "Scout",
-			"text": "Be ready, danger awaits in this realm!",
-			"choices": ["Engage Boss (3000 HP)"]
-		},
-		"altar_seal": {
-			"title": "altar_seal",
-			"speaker": "Ancient Seal",
-			"text": "The ancient runes pulse with elemental resonance. Channel your energy to unlock the realm.",
-			"choices": ["Channel Ancient Seal"]
-		},
-		"terminal_access": {
-			"title": "terminal_access",
-			"speaker": "Mainframe AI",
-			"text": "Tactical telemetry online. Security forcefields and jump pads calibrated for combat trial.",
-			"choices": ["Override Security Locks"]
-		},
-		"bank_vault": {
-			"title": "bank_vault",
-			"speaker": "Vault Keeper",
-			"text": "Deposit your harvested oak logs and iron ore into the royal treasury vault.",
-			"choices": ["Deposit Gathered Resources"]
-		},
-		"tactical_command": {
-			"title": "tactical_command",
-			"speaker": "Field Marshal",
-			"text": "Command your knights across the axial hexes. Seize the mountain ridges before the enemy advances!",
-			"choices": ["Issue Tactical Orders (3 AP)"]
-		},
-		"voxel_frontier": {
-			"title": "voxel_frontier",
-			"speaker": "Frontier Pioneer",
-			"text": "Harvest timber and iron veins across the terraced hills, and place blocks to fortify the outpost.",
-			"choices": ["Equip Voxel Builder Hotbar"]
-		},
-		"harvest_sanctuary": {
-			"title": "harvest_sanctuary",
-			"speaker": "Master Forester",
-			"text": "Synchronize your gathering ticks with the grove's ancient oak trees and rich iron ore veins.",
-			"choices": ["Begin Resource Harvesting"]
-		},
-		"collector_trial": {
-			"title": "collector_trial",
-			"speaker": "Circuit Announcer",
-			"text": "Hit the neon speed pads and thread the x2 multiplier gates to maximize your gem combo!",
-			"choices": ["Launch Speed Trial"]
-		}
-	}
+	# Zero generic boilerplate dialogue — only authored project dialogue is displayed.
+	return {}
 
 func parse_dialogue_file(path: String) -> Dictionary:
 	var nodes: Dictionary = _get_builtin_dialogue_nodes()
@@ -1540,14 +1508,10 @@ func _set_active_dialogue_node(path: String, node_title: String, prompt_fallback
 		if raw_c is Array:
 			choices = raw_c as Array
 	else:
-		if not prompt_fallback.is_empty():
-			speaker = "Ancient Altar"
-			text = "The ancient altar hums with mystical energy. Channel your power to unlock the realm's secrets."
-			choices = [prompt_fallback]
-		elif not _gdd_dialogue_preview.is_empty():
-			speaker = "Guide"
+		if not _gdd_dialogue_preview.is_empty():
+			speaker = _loop_hud_header
 			text = _gdd_dialogue_preview
-			choices = ["Continue"]
+			choices = [_loop_action_verb]
 		else:
 			_dialogue_balloon_panel.visible = false
 			return
